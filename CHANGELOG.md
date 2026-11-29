@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.4] - 2026-11-29
+
+### Added
+
+- **Stacks you prepare offline show on the Work page.** The Stack column
+  (`2/3`) now also reads the stack of branches a worktree has checked out,
+  the same stack Compare's strip shows, so the layers are numbered before
+  any PR exists. The stack's other layers show as candidates, fold away
+  together, and open in that worktree with the layer picked. A stack that
+  is half submitted (some layers with PRs, the top still local) is one
+  stack; an open PR still sits where GitHub puts it.
+
+### Changed
+
+- **A branch in no worktree shows its last commit time** as its activity.
+
 ## [0.14.3] - 2026-11-29
 
 ### Changed
