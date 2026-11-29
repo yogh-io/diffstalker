@@ -358,6 +358,7 @@ describe('one scan per repo family', () => {
       branchesCapped: false,
       identities: [],
       drafts: [],
+      stacks: [],
     };
   }
 

@@ -32,10 +32,11 @@ function facts(path: string, over: Partial<WorkRepoFacts> = {}): WorkRepoFacts {
         uncommitted: 1,
       },
     ],
-    branches: [{ name: 'feature', tip: 't', remoteCopy: false, unpushed: null }],
+    branches: [{ name: 'feature', tip: 't', remoteCopy: false, unpushed: null, committedAt: null }],
     branchesCapped: false,
     identities: [],
     drafts: [],
+    stacks: [],
     ...over,
   };
 }

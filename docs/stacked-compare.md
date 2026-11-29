@@ -210,3 +210,6 @@ interface CompareStack {
   `components/StackStrip.vue`, `utils/refPair.ts`, `composables/useUrlSync.ts`
   (+ tests).
 - docs: `FEATURES.md`, `CHANGELOG.md`, `feature-review-0.9.0.md`.
+
+The Work page reads this same stack for each worktree (`docs/work-page.md`
+§5.4, 2026-11-29).

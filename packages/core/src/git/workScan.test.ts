@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { afterAll, beforeAll, describe, it, expect, vi } from 'vitest';
 import {
   MAX_CHANGED_STATS,
+  clearKeptStacks,
   porcelainPaths,
   readGithubIdentities,
   scanWorkRepo,
@@ -124,6 +125,7 @@ describe('scanWorkRepo (fixture)', () => {
 
   beforeAll(async () => {
     clearCommitCounts();
+    clearKeptStacks();
     removeRepoWithRemote(NAME);
     removeFixtureRepo(LINKED);
     ({ repoPath } = createRepoWithRemote(NAME));
@@ -176,6 +178,7 @@ describe('scanWorkRepo (fixture)', () => {
     removeFixtureRepo(LINKED);
     removeFixtureRepo(PLAIN);
     clearCommitCounts();
+    clearKeptStacks();
   });
 
   it('names the repo by its main worktree', () => {
@@ -191,6 +194,7 @@ describe('scanWorkRepo (fixture)', () => {
       tip: tips.pushed,
       remoteCopy: true,
       unpushed: 0,
+      committedAt: Number(gitExec(repoPath, 'log -1 --format=%ct pushed').trim()) * 1000,
     });
     expect(byName.get('ahead')).toMatchObject({ tip: tips.ahead, remoteCopy: true, unpushed: 1 });
     expect(byName.get('local-only')).toMatchObject({
@@ -326,10 +330,107 @@ describe('scanWorkRepo (fixture)', () => {
         tip: moved,
         unpushed: 1,
       });
-      const counted = calls().filter((c) => gitSubcommand(c) === 'rev-list');
+      // The linked worktree's stack is read again too: the refs moved.
+      const counted = calls().filter(
+        (c) => gitSubcommand(c) === 'rev-list' && c.args.includes('--count')
+      );
       expect(counted.map((c) => c.args.slice(c.args.indexOf('rev-list')))).toEqual([
         ['rev-list', '--count', moved, '--not', tips.pushed],
       ]);
     });
+  });
+});
+
+describe('stacks (fixture)', () => {
+  const NAME = 'work-scan-stack';
+  const LINKED = `${NAME}-linked`;
+  const FRESH = `${NAME}-fresh`;
+  let repoPath: string;
+  let facts: WorkRepoFacts;
+
+  function commit(dir: string, file: string): void {
+    writeFixtureFile(dir, file, `${file}\n`);
+    gitExec(dir, `add ${file}`);
+    gitExec(dir, `commit -q -m "${file}"`);
+  }
+
+  beforeAll(async () => {
+    clearCommitCounts();
+    clearKeptStacks();
+    removeRepoWithRemote(NAME);
+    removeFixtureRepo(LINKED);
+    ({ repoPath } = createRepoWithRemote(NAME));
+    gitExec(repoPath, 'checkout -q -b main');
+    commit(repoPath, 'root.txt');
+    gitExec(repoPath, 'push -q origin main');
+
+    // r1 is pushed, then its local branch is deleted: a layer named by its remote branch.
+    gitExec(repoPath, 'checkout -q -b r1');
+    commit(repoPath, 'r1.txt');
+    gitExec(repoPath, 'push -q origin r1');
+    gitExec(repoPath, 'checkout -q -b s1');
+    commit(repoPath, 's1.txt');
+    gitExec(repoPath, 'push -q origin s1');
+    gitExec(repoPath, 'checkout -q -b s2');
+    commit(repoPath, 's2.txt');
+    gitExec(repoPath, 'checkout -q main');
+    gitExec(repoPath, 'branch -q -D r1');
+
+    gitExec(repoPath, `worktree add -q "${path.join(repoPath, '..', LINKED)}" s2`);
+    facts = (await scanWorkRepo(repoPath))!;
+  });
+
+  afterAll(() => {
+    removeRepoWithRemote(NAME);
+    removeFixtureRepo(LINKED);
+    removeFixtureRepo(FRESH);
+    clearCommitCounts();
+    clearKeptStacks();
+  });
+
+  it('reads the stack a worktree has checked out, by branch name, bottom first', () => {
+    const linked = facts.worktrees.find((wt) => wt.branch === 's2')!;
+    expect(facts.stacks).toEqual([{ worktree: linked.path, layers: ['r1', 's1', 's2'] }]);
+  });
+
+  it('does not read the stack again while the refs and HEAD stay', async () => {
+    await withGitProbe(async (calls) => {
+      const again = (await scanWorkRepo(repoPath))!;
+      expect(again.stacks).toEqual(facts.stacks);
+      expect(calls().map(gitSubcommand)).not.toContain('merge-base');
+    });
+  });
+
+  it('reads no stack for a fresh worktree with no commits over its base', async () => {
+    const fresh = path.join(repoPath, '..', FRESH);
+    gitExec(repoPath, `worktree add -q -b x "${fresh}" main`);
+    try {
+      const scanned = (await scanWorkRepo(repoPath))!;
+      expect(scanned.stacks.map((stack) => stack.layers)).toEqual([['r1', 's1', 's2']]);
+    } finally {
+      gitExec(repoPath, `worktree remove --force "${fresh}"`);
+      gitExec(repoPath, 'branch -q -D x');
+    }
+  });
+
+  it('reads it again after the worktree switches to a branch at the same commit', async () => {
+    const linked = facts.worktrees.find((wt) => wt.branch === 's2')!;
+    gitExec(linked.path, 'switch -q -c twin');
+    try {
+      const scanned = (await scanWorkRepo(repoPath))!;
+      expect(scanned.stacks).toEqual([{ worktree: linked.path, layers: ['r1', 's1', 'twin'] }]);
+    } finally {
+      gitExec(linked.path, 'switch -q s2');
+      gitExec(repoPath, 'branch -q -D twin');
+    }
+  });
+
+  it('reads it again after a branch moves', async () => {
+    const linked = facts.worktrees.find((wt) => wt.branch === 's2')!;
+    gitExec(repoPath, 'checkout -q -b s3 s2');
+    commit(repoPath, 's3.txt');
+    gitExec(repoPath, 'checkout -q main');
+    const scanned = (await scanWorkRepo(repoPath))!;
+    expect(scanned.stacks).toEqual([{ worktree: linked.path, layers: ['r1', 's1', 's2', 's3'] }]);
   });
 });

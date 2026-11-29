@@ -35,6 +35,11 @@ and by time, sorting by column, one click to the PR, a fold-out per row with the
 draft editor, and one write to GitHub: "Update GitHub" (§3.6). The first
 version was read-only by rule; the author asked for that button.
 
+Round 3, 2026-11-29: local stacks. The author prepares stacks offline and
+had no way to see their layers before the PRs exist. A branch below
+another in the stack a worktree has checked out is now a layer, read the
+way Compare's strip reads it (§5.4). This lifts one line of §9.
+
 ## 2. Hard rules
 
 - **diffstalker changes a pull request in one way only: "Update GitHub".**
@@ -385,9 +390,16 @@ Per repo (`core/git/workScan.ts`):
   worktree being edited right now can look months old. At most 200 paths
   are read per worktree, with `lstat`. A deleted file is listed but not on
   disk, so a miss is skipped; any other failure logs one warning;
-- local branches with their tips, and for each, whether a remote copy of
-  the same name exists on any remote and how many commits are not on it
-  (the "pushed" rule of `docs/stacked-compare.md` §3 rule 6);
+- local branches with their tips and the tip's commit time, and for
+  each, whether a remote copy of the same name exists on any remote and
+  how many commits are not on it (the "pushed" rule of
+  `docs/stacked-compare.md` §3 rule 6);
+- per worktree on a branch that is not its base branch and has commits
+  over its base: the stack it has checked out, from `getStack`, the read behind Compare's strip, against
+  the worktree's base (`docs/stacked-compare.md` §3). As branch names,
+  bottom first, and only with two layers or more. A layer with no local
+  branch is named after its remote branch, without the remote. A failed
+  read logs one warning and gives no stack;
 - the GitHub identities from the remotes (§4.4);
 - the drafts under `<common>/diffstalker/pr/`: branch, which of `top.md`,
   `top.suggested.md` and `ai.md` have text (more than whitespace), `top.md`
@@ -408,6 +420,10 @@ What a scan does not do twice:
   daemon start counts everything.
 - One `for-each-ref` gives both the branches and the mainlines, and
   `base-branches.json` is read once per scan.
+- Stack reads are kept by worktree, its branch, base, HEAD and a hash of
+  every branch and remote-tracking ref: the same refs give the same stack. At most
+  1,024, least recently used dropped. A rescan where no ref moved reads no
+  stack.
 - One scan per repo family (`routes/work.ts`): the daemon finds a path's
   common git dir without git, and a request for another path of the same
   family joins the scan in flight, or takes its answer up to 5 s after it
@@ -443,25 +459,32 @@ without a Track click.
 - a worktree whose branch has commits not on its base;
 - a branch with commits not pushed;
 - a fresh worktree on a branch that is not its base branch, with nothing in
-  it yet (future work: making the worktree is enough to show it).
+  it yet (future work: making the worktree is enough to show it);
+- a branch in no worktree that is a layer of a worktree's stack (§5.4)
+  with another item in it: the other layers of the stack, so a stack
+  prepared offline shows whole. Alone (the rest of the stack merged, say)
+  it is an old branch and does not show.
 
 Candidates are folded by age. A candidate active in the last 14 days
 (`CANDIDATE_RECENT_DAYS`) shows. An older one, or one with no known
 activity, sits in a collapsed `N older candidates` list right below, with
-the same Track and Dismiss buttons. Nothing is dropped. On the author's
+the same Track and Dismiss buttons. A stack's candidates fold together: one
+layer active in the window keeps them all in view. Nothing is dropped. On the author's
 machine 290 candidates came out of 87 repos, and only 12 of them were
 under a week old. Activity (`WorkActivity`) is the newest of: the
 worktree's `changedAt` (§5.1, "files edited"), the mtime of its HEAD and
 HEAD reflog ("commit or checkout"; not the index, which a plain `git
-status` rewrites), the draft's mtime, the open PR's head
+status` rewrites), for a branch in no worktree its tip's commit time
+instead (also "commit or checkout"), the draft's mtime, the open PR's head
 commit (`committedDate`: the author's last commit on it, so a PR whose only
 comments are from bots still has a time), the newest event by a person on
 its PR (§4.1), and the PR's merge or close. The PR's `updatedAt` does not
 count: bots comment on every push and kept moving it.
 
-Not shown at all: a branch that is in no worktree and has no PR and no
-draft (backups, old experiments). A main worktree that is on its base
-branch, clean and not ahead is not work either.
+Not shown at all: a branch that is in no worktree, has no PR and no
+draft, and sits in no stack with another item (backups, old experiments). A
+main worktree that is on its base branch, clean and not ahead is not work
+either.
 
 **Done**: a PR merged or closed in the last 7 days, with the date
 (`merged 18 Nov`). A leftover worktree shows as a note (`worktree still on
@@ -522,7 +545,7 @@ Every section is one CSS grid with one shared column template, and each row
 is a subgrid of it, so the columns line up across rows and sections. One
 line per row; nothing wraps (long text ends in `…`, the tooltip has all of
 it). Inside a section the rows sit under a heading per repo, the repo with
-the newest item first; a PR stack's layers sit together, bottom first.
+the newest item first; a stack's layers sit together, bottom first.
 
 A click on a column heading sorts the rows inside each repo by that column;
 the sections and the repo headings stay where they are. A second click
@@ -560,11 +583,29 @@ Stage (`WorkStage`), first match wins:
 | `pushed` | state `pushed, no PR` | 2 | blue |
 | `local` | anything else | 1 | dim |
 
-Stack: an open PR whose base branch is another open PR's head in the same
-repo is a layer. Position 1 is the bottom, the layer that merges into
-something that is no PR; the size counts the open PRs that walk down to the
-same bottom. PR stacks only: a stack that exists only locally, before it is
-submitted, is not detected.
+Stack: an item that sits on another item is a layer. An open PR sits
+where GitHub puts it: on the open PR whose head is its base, or on nothing
+when its base is the trunk or a branch with no open PR (a release branch,
+say). Any other item sits on the item below it in a stack a worktree has
+checked out (§5.1): the next layer down that is an item, matched by branch
+name. Both links stay inside one repo clone, so two clones of one GitHub
+repo each number their own stack. A merged or closed PR is no layer, and
+the layers above it close up. A PR the author is only asked to review is
+never matched by branch name; that name is someone else's choice. Position
+1 is the bottom; the size counts the items that walk down to the same
+bottom, so two layers on one layer share a position. A stack prepared
+offline shows before any PR exists, and a stack that is half submitted
+(two layers with PRs, the third still local) is one stack. Its layers can
+sit in different sections: one with a PR is Work, one without is a
+candidate.
+
+Limits of the local stack, which is Compare's (`docs/stacked-compare.md`
+§3): a stack that no worktree has checked out is not found, nor one in a
+worktree with no base (a repo with no remote), a detached HEAD, or no
+commits over the base. In a stack with nothing pushed, a backup branch on
+the line is a layer (rule 6). A branch the work was cut from, such as a
+local release branch, is a layer until a PR says otherwise, or until
+Compare's base for that worktree is set to it.
 
 The alert (`WorkAttention`, reasons on hover and at the top of the
 fold-out's facts) means someone waits on the author:
@@ -651,11 +692,12 @@ first match wins:
 | `branch gone` | a tracked item or draft whose branch no longer exists |
 
 A click on a row opens its fold-out (§5.5). The compare button opens
-Compare for it: the worktree when the branch is checked out; otherwise the
-main worktree (the newest worktree when the repo is bare) with
-`?head=<branch>`. The daemon's `head` already takes any ref, but the
-web only took a layer of the stack. So a `head` that is not a layer and does
-resolve is now compared against the trunk; one that does not resolve keeps
+Compare for it: the worktree when the branch is checked out; otherwise,
+with `?head=<branch>`, the worktree whose stack has the branch as a layer
+(there Compare picks that layer and shows its diff alone), else the main
+worktree (the newest worktree when the repo is bare). The daemon's `head`
+already takes any ref, but the web only took a layer of the stack. So a
+`head` that is not a layer and does resolve is now compared against the trunk; one that does not resolve keeps
 the `is not a layer of this stack` line. This amends
 `docs/stacked-compare.md` §5. A PR with no local branch has no compare
 button; its PR number still links to GitHub.
@@ -780,8 +822,10 @@ or by "Update GitHub" in diffstalker.
   placeholders, top-zone cut), `view/workModel.ts` (`classifyWork`, keys,
   fingerprints), `utils/githubRemote.ts` (remote URL to owner/name),
   `git/prDraft.ts` (path check, read, atomic write, adopt, list drafts),
-  `git/workScan.ts` (per-repo facts), `git/worktree.ts` (the base's name,
-  the shared spawn pool), `managers/WorkingTreeManager.ts`
+  `git/workScan.ts` (per-repo facts, each worktree's stack),
+  `git/stack.ts` (`pooled`, so the scan's stack reads share the pool),
+  `git/worktree.ts` (the base's name, the shared spawn pool),
+  `managers/WorkingTreeManager.ts`
   (`draft-change`), `view/urlGrammar.ts` (`/work`). Tests for each.
 - **daemon**: `github.ts` (the `gh` runner, injectable, stdin for the
   one-PR read and the write, single-flight refresh, cache, `checkOne`,
@@ -818,7 +862,6 @@ or by "Update GitHub" in diffstalker.
   tracks or dismisses.
 - The text of reviews and comments, replying, resolving threads. The page
   says that something happened and who did it, and links to the PR.
-- Stacks that exist only locally, before they are submitted.
 - A second GitHub account, GitHub Enterprise hosts, other forges.
 - A rendered markdown preview. The preview is the raw body, which is what
   `gh` sends. A renderer is a new dependency for a zone that is plain text

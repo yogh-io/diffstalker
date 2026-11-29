@@ -985,12 +985,16 @@ change it makes on GitHub.
   or closed branch is finished and leaves the page for good, unless it
   gets a new commit, or still has uncommitted changes (then it is a
   candidate that keeps its PR). Inside each section the rows sit under a
-  heading per repo, and a PR stack's layers sit together, bottom first.
+  heading per repo, and a stack's layers sit together, bottom first.
   Every row is one line of columns that line up across the whole page:
   **Stage** (five progress pips and a colour: local only, pushed, draft PR,
   in review, changes requested, approved, merged), the branch and the PR
   title (with a red **conflicts** label when GitHub says the PR has merge
-  conflicts, and `by <author>` on a PR someone asked the author to review), **Stack** (`3/8` for a PR stacked on other open PRs), the
+  conflicts, and `by <author>` on a PR someone asked the author to review), **Stack** (`3/8`: the layer and the size of a stack of open PRs, or of
+  the branches a worktree has stacked locally, so a stack prepared offline
+  shows before any PR exists; the stack's other layers join the
+  candidates, fold away together, and open in that worktree with the
+  layer picked), the
   **PR** number (one click to GitHub), **Review** (approved, changes
   requested or waiting, and open review threads), **CI** (checks passed,
   failed or running), **Local** (uncommitted and unpushed

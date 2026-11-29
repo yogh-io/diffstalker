@@ -131,42 +131,117 @@ function stageOf(state: WorkItemState, pr: PrInfo | null): WorkStage {
   return 'local';
 }
 
-/**
- * The stack of every open PR that is in one: its base is another open PR's
- * head in the same repo, or its head is another's base. A cycle stops the
- * walk where it closes.
- */
-function stacksOf(prs: readonly PrInfo[]): Map<PrInfo, WorkStack> {
-  const open = prs.filter((pr) => pr.state === 'open');
-  const byHead = new Map<string, PrInfo>();
-  for (const pr of open) {
-    const key = `${pr.repoKey}\n${pr.headRefName}`;
-    if (!byHead.has(key)) byHead.set(key, pr);
-  }
-  const parentOf = (pr: PrInfo): PrInfo | null =>
-    byHead.get(`${pr.repoKey}\n${pr.baseRefName}`) ?? null;
+/** A branch, or an open PR: what can be a layer. A merged or closed PR is in no stack. */
+function isLayer(item: WorkItem): boolean {
+  return item.pr === null ? item.kind === 'branch' : item.pr.state === 'open';
+}
 
-  const walked = new Map<PrInfo, { depth: number; root: PrInfo }>();
-  const sizes = new Map<PrInfo, number>();
-  for (const pr of open) {
-    const seen = new Set<PrInfo>([pr]);
-    let root = pr;
-    for (
-      let parent = parentOf(root);
-      parent !== null && !seen.has(parent);
-      parent = parentOf(root)
-    ) {
-      seen.add(parent);
-      root = parent;
+function setOnce<K, V>(map: Map<K, V>, key: K, value: V): void {
+  if (!map.has(key)) map.set(key, value);
+}
+
+/**
+ * The layers by their open PR's head, and by branch, both within one repo
+ * clone: two clones of one GitHub repo each get their own stack. A PR the
+ * author is only asked to review is not listed by branch: its name is
+ * someone else's choice and may clash with one of the author's.
+ */
+function layerIndex(layers: readonly WorkItem[]): {
+  byPrHead: Map<string, WorkItem>;
+  byBranch: Map<string, WorkItem>;
+} {
+  const byPrHead = new Map<string, WorkItem>();
+  const byBranch = new Map<string, WorkItem>();
+  for (const item of layers) {
+    const pr = item.pr;
+    if (pr !== null) setOnce(byPrHead, `${item.repoRoot}\n${pr.repoKey}\n${pr.headRefName}`, item);
+    if (item.repoRoot !== null && pr?.reviewRequested !== true) {
+      setOnce(byBranch, `${item.repoRoot}\n${item.branch}`, item);
     }
-    walked.set(pr, { depth: seen.size, root });
+  }
+  return { byPrHead, byBranch };
+}
+
+/**
+ * Each item on the line with no open PR sits on the one before it, unless
+ * it already sits on something.
+ */
+function linkLine(parents: Map<WorkItem, WorkItem>, line: readonly WorkItem[]): void {
+  for (let i = 1; i < line.length; i++) {
+    if (line[i] !== line[i - 1] && line[i].pr === null) setOnce(parents, line[i], line[i - 1]);
+  }
+}
+
+/**
+ * The item each layer sits on. An open PR sits where GitHub puts it: on
+ * the open PR whose head is its base, or on nothing (its base is the
+ * trunk, or a branch such as a release branch). Any other layer sits on
+ * the next layer down in a worktree's stack, matched by branch name.
+ */
+function layerParents(
+  layers: readonly WorkItem[],
+  repos: readonly WorkRepoFacts[]
+): Map<WorkItem, WorkItem> {
+  const { byPrHead, byBranch } = layerIndex(layers);
+  const parents = new Map<WorkItem, WorkItem>();
+  for (const item of layers) {
+    const pr = item.pr;
+    const base = pr === null ? null : `${item.repoRoot}\n${pr.repoKey}\n${pr.baseRefName}`;
+    const below = base === null ? undefined : byPrHead.get(base);
+    if (below !== undefined && below !== item) parents.set(item, below);
+  }
+  for (const repo of repos) {
+    for (const stack of repo.stacks) {
+      const line = stack.layers.map((name) => byBranch.get(`${repo.root}\n${name}`));
+      linkLine(
+        parents,
+        line.filter((item) => item !== undefined)
+      );
+    }
+  }
+  return parents;
+}
+
+/**
+ * A candidate in no worktree: only a stack layer becomes one (sectionOf).
+ * It is work only as part of a stack; alone it is an old branch.
+ */
+function layerOnly(item: WorkItem): boolean {
+  return item.section === 'candidates' && item.worktreePath === null;
+}
+
+/**
+ * Every item in a stack of two or more, with its place: its depth from
+ * the bottom, and how many items walk down to the same bottom. A cycle
+ * stops the walk where it closes.
+ */
+function stacksOf(
+  items: readonly WorkItem[],
+  repos: readonly WorkRepoFacts[]
+): Map<WorkItem, WorkStack> {
+  const layers = items.filter(isLayer);
+  const parents = layerParents(layers, repos);
+  const walked = new Map<WorkItem, { depth: number; root: WorkItem }>();
+  const sizes = new Map<WorkItem, number>();
+  for (const item of layers) {
+    const seen = new Set<WorkItem>([item]);
+    let root = item;
+    for (
+      let below = parents.get(root);
+      below !== undefined && !seen.has(below);
+      below = parents.get(root)
+    ) {
+      seen.add(below);
+      root = below;
+    }
+    walked.set(item, { depth: seen.size, root });
     sizes.set(root, (sizes.get(root) ?? 0) + 1);
   }
 
-  const stacks = new Map<PrInfo, WorkStack>();
-  for (const [pr, { depth, root }] of walked) {
+  const stacks = new Map<WorkItem, WorkStack>();
+  for (const [item, { depth, root }] of walked) {
     const size = sizes.get(root) ?? 1;
-    if (size > 1) stacks.set(pr, { position: depth, size, root: root.headRefName });
+    if (size > 1) stacks.set(item, { position: depth, size, root: root.branch ?? root.key });
   }
   return stacks;
 }
@@ -260,6 +335,8 @@ interface Draft {
   leftover: boolean;
   gone: boolean;
   tracked: boolean;
+  /** The worktree whose stack has this branch as a layer; null when none. */
+  layerHost: WorkWorktree | null;
 }
 
 function factsOf(item: Draft): WorkItemFacts {
@@ -284,7 +361,7 @@ function factsOf(item: Draft): WorkItemFacts {
 function sectionOf(item: Draft, facts: WorkItemFacts): WorkSection | null {
   if (item.pr !== null && !item.leftover) return item.pr.state === 'open' ? 'work' : 'done';
   if (hasDraft(item.draft) || item.tracked) return 'work';
-  if (item.worktree === null) return null;
+  if (item.worktree === null) return item.layerHost === null ? null : 'candidates';
   if (facts.uncommitted > 0 || facts.ahead > 0) return 'candidates';
   if (item.kind === 'branch' && (facts.unpushed > 0 || isFresh(item.worktree))) return 'candidates';
   return null;
@@ -311,7 +388,8 @@ function stateOf(item: Draft, facts: WorkItemFacts): WorkItemState {
 function openOf(item: Draft): WorkItemTarget | null {
   if (item.worktree !== null) return { path: item.worktree.path, head: null };
   if (item.gone || item.branch === null) return null;
-  const host = hostWorktree(item.repo);
+  // In the stack's worktree the branch is a layer, so Compare shows that layer alone.
+  const host = item.layerHost ?? hostWorktree(item.repo);
   return host === null ? null : { path: host.path, head: item.branch };
 }
 
@@ -331,7 +409,8 @@ function finish(item: Draft, context: Context): WorkItem | null {
   const state = stateOf(item, facts);
   const times: WorkLocalTimes = {
     edited: item.worktree?.changedAt ?? null,
-    git: item.worktree?.lastActivity ?? null,
+    git:
+      item.worktree === null ? (item.branchFact?.committedAt ?? null) : item.worktree.lastActivity,
     draft: item.draft?.mtime ?? null,
   };
   const lastActivity = activityOf(times, item.pr, context.viewer);
@@ -349,7 +428,7 @@ function finish(item: Draft, context: Context): WorkItem | null {
     note: section === 'done' && item.worktree !== null ? 'worktree-on-disk' : null,
     open: openOf(item),
     stage: stageOf(state, item.pr),
-    stack: item.pr === null ? null : (context.stacks.get(item.pr) ?? null),
+    stack: null,
     attention: attentionOf(item.pr, context.viewer),
     lastActivity,
     times,
@@ -375,11 +454,14 @@ interface Context {
   canFinish: boolean;
   /** The `gh` account the PRs were read as. */
   viewer: string | null;
-  stacks: Map<PrInfo, WorkStack>;
 }
 
-/** The branches of a repo that may be an item: checked out, drafted, with a shown PR, or tracked. */
-function branchNames(repo: WorkRepoFacts, context: Context): Set<string> {
+/**
+ * The branches of a repo that may be an item: checked out, drafted, with a
+ * shown PR, tracked, or a layer of a worktree's stack.
+ */
+function branchNames(lookup: RepoLookup, context: Context): Set<string> {
+  const { repo } = lookup;
   const { shown, marks } = context;
   const names = new Set<string>();
   for (const worktree of repo.worktrees) {
@@ -388,6 +470,10 @@ function branchNames(repo: WorkRepoFacts, context: Context): Set<string> {
   for (const draft of repo.drafts) names.add(draft.branch);
   for (const branch of repo.branches) {
     if (findPr(shown, repo.identities, branch.name) !== null) names.add(branch.name);
+  }
+  // Only a local branch: a layer named after a remote branch is a PR's, or nobody's.
+  for (const name of lookup.layerHosts.keys()) {
+    if (lookup.branches.has(name)) names.add(name);
   }
   for (const key of Object.keys(marks.tracked)) {
     const parsed = parseBranchKey(key);
@@ -402,6 +488,21 @@ interface RepoLookup {
   worktrees: WorkWorktree[];
   branches: Map<string, WorkBranch>;
   drafts: Map<string, DraftFacts>;
+  /** A stack layer's branch to the worktree whose stack it is in, the first that lists it. */
+  layerHosts: Map<string, WorkWorktree>;
+}
+
+function layerHostsOf(
+  repo: WorkRepoFacts,
+  worktrees: readonly WorkWorktree[]
+): Map<string, WorkWorktree> {
+  const hosts = new Map<string, WorkWorktree>();
+  for (const stack of repo.stacks) {
+    const host = worktrees.find((worktree) => worktree.path === stack.worktree);
+    if (host === undefined) continue;
+    for (const name of stack.layers) if (!hosts.has(name)) hosts.set(name, host);
+  }
+  return hosts;
 }
 
 /** The item for one local branch, or null when it is not work or is finished. */
@@ -434,6 +535,7 @@ function branchItem(lookup: RepoLookup, name: string, context: Context): WorkIte
       leftover,
       gone,
       tracked: marks.tracked[key] !== undefined,
+      layerHost: lookup.layerHosts.get(name) ?? null,
     },
     context
   );
@@ -447,10 +549,11 @@ function repoItems(repo: WorkRepoFacts, context: Context): WorkItem[] {
     worktrees,
     branches: new Map(repo.branches.map((branch) => [branch.name, branch])),
     drafts: new Map(repo.drafts.map((draft) => [draft.branch, draft])),
+    layerHosts: layerHostsOf(repo, worktrees),
   };
   const items: WorkItem[] = [];
 
-  for (const name of branchNames(repo, context)) {
+  for (const name of branchNames(lookup, context)) {
     const item = branchItem(lookup, name, context);
     if (item !== null) items.push(item);
   }
@@ -470,6 +573,7 @@ function repoItems(repo: WorkRepoFacts, context: Context): WorkItem[] {
         leftover: false,
         gone: false,
         tracked: marks.tracked[worktree.path] !== undefined,
+        layerHost: null,
       },
       context
     );
@@ -513,7 +617,7 @@ function prOnlyItem(pr: PrInfo, repos: readonly WorkRepoFacts[], context: Contex
     note: clone === null ? 'no-local-clone' : 'no-local-branch',
     open: null,
     stage: stageOf(state, pr),
-    stack: context.stacks.get(pr) ?? null,
+    stack: null,
     attention: attentionOf(pr, context.viewer),
     lastActivity,
     times: { ...NO_TIMES },
@@ -539,8 +643,31 @@ function byActivity(a: WorkItem, b: WorkItem): number {
 }
 
 /** Active at most CANDIDATE_RECENT_MS ago. Unknown activity is not recent. */
-function isRecent(item: WorkItem, now: number): boolean {
-  return item.activity !== null && now - item.activity <= CANDIDATE_RECENT_MS;
+function isRecent(activity: number | null, now: number): boolean {
+  return activity !== null && now - activity <= CANDIDATE_RECENT_MS;
+}
+
+/** A stack by its repo and its bottom branch, as the page groups it. */
+function stackKey(item: WorkItem): string | null {
+  return item.stack === null ? null : `${item.repoRoot ?? item.repoName}\n${item.stack.root}`;
+}
+
+/**
+ * What the age fold goes by: the newest activity in the item's stack, so a
+ * stack's candidates fold away together or not at all.
+ */
+function foldActivity(items: readonly WorkItem[]): (item: WorkItem) => number | null {
+  const newest = new Map<string, number>();
+  for (const item of items) {
+    const key = stackKey(item);
+    if (key !== null && item.activity !== null) {
+      newest.set(key, Math.max(newest.get(key) ?? item.activity, item.activity));
+    }
+  }
+  return (item) => {
+    const key = stackKey(item);
+    return key === null ? item.activity : (newest.get(key) ?? null);
+  };
 }
 
 function byCloseDate(a: WorkItem, b: WorkItem): number {
@@ -600,17 +727,20 @@ export function classifyWork(
     now,
     canFinish: prListWhole(prs),
     viewer: prs.viewer,
-    stacks: stacksOf(prs.prs),
   };
 
-  const items = unique.flatMap((repo) => repoItems(repo, context));
-  const taken = new Set(items.map((item) => item.pr).filter((pr) => pr !== null));
+  const built = unique.flatMap((repo) => repoItems(repo, context));
+  const taken = new Set(built.map((item) => item.pr).filter((pr) => pr !== null));
   for (const pr of context.shown) {
-    if (!taken.has(pr)) items.push(prOnlyItem(pr, unique, context));
+    if (!taken.has(pr)) built.push(prOnlyItem(pr, unique, context));
   }
   for (const pr of prs.prs) {
-    if (pr.reviewRequested && pr.state === 'open') items.push(prOnlyItem(pr, unique, context));
+    if (pr.reviewRequested && pr.state === 'open') built.push(prOnlyItem(pr, unique, context));
   }
+  const stacks = stacksOf(built, unique);
+  const items = built
+    .filter((item) => stacks.has(item) || !layerOnly(item))
+    .map((item) => ({ ...item, stack: stacks.get(item) ?? null }));
 
   const result: WorkClassification = {
     work: [],
@@ -620,10 +750,12 @@ export function classifyWork(
     dismissed: [],
     staleMarks: scanComplete ? findStaleMarks(marks, items, prs) : [],
   };
+  const foldedBy = foldActivity(items);
   for (const item of items) {
     if (marks.dismissed[item.key]?.fingerprint === item.fingerprint) result.dismissed.push(item);
-    else if (item.section === 'candidates' && !isRecent(item, now)) result.older.push(item);
-    else result[item.section].push(item);
+    else if (item.section === 'candidates' && !isRecent(foldedBy(item), now)) {
+      result.older.push(item);
+    } else result[item.section].push(item);
   }
   result.work.sort(byActivity);
   result.candidates.sort(byActivity);

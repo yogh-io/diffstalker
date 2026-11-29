@@ -1,8 +1,8 @@
 /**
  * What one repo holds, for the Work page: worktrees, local branches and
- * whether they were pushed, the GitHub identities of its remotes, and its
- * PR drafts. Facts only; the page decides what is work
- * (docs/work-page.md §5.1).
+ * whether they were pushed, the GitHub identities of its remotes, its PR
+ * drafts, and the stack each worktree has checked out. Facts only; the
+ * page decides what is work (docs/work-page.md §5.1).
  *
  * Every git spawn goes through the worktree listing's pool, so a scan of
  * forty repos does not block other requests. Git runs with optional locks
@@ -14,10 +14,12 @@
  * lstats per worktree.
  */
 
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { GIT_PREFIX, execGitBytes } from './gitClient.js';
 import { mainlinesOf, type RemoteRef } from './diff.js';
+import { getStack } from './stack.js';
 import {
   countNotOn,
   listWorktreesRaw,
@@ -31,7 +33,7 @@ import { listDrafts } from './prDraft.js';
 import { loadBaseBranchChoices } from '../utils/baseBranchCache.js';
 import { githubIdentity, parseGithubRemote } from '../utils/githubRemote.js';
 import * as logger from '../utils/logger.js';
-import type { WorkBranch, WorkRepoFacts, WorkWorktree } from '../types/work.js';
+import type { WorkBranch, WorkLocalStack, WorkRepoFacts, WorkWorktree } from '../types/work.js';
 
 /** At most this many local branches per repo. */
 export const MAX_WORK_BRANCHES = 500;
@@ -132,13 +134,21 @@ function repoName(main: RawWorktreeInfo): string {
   return main.isBare && base.startsWith('.') ? path.basename(path.dirname(main.path)) : base;
 }
 
+interface LocalRef {
+  name: string;
+  tip: string;
+  committedAt: number | null;
+}
+
 interface Refs {
-  /** Local branch name to tip, sorted by name. */
-  locals: Array<[string, string]>;
+  /** The local branches, sorted by name. */
+  locals: LocalRef[];
   /** Branch name to the tips of its remote-tracking copies. */
   copies: Map<string, string[]>;
   /** Every ref under `refs/remotes/` by full name, symrefs too: the mainlines come from these. */
   remotes: Map<string, RemoteRef>;
+  /** Changes whenever any branch or remote-tracking ref moves. */
+  digest: string;
 }
 
 function compareNames(a: string, b: string): number {
@@ -146,23 +156,38 @@ function compareNames(a: string, b: string): number {
   return a < b ? -1 : 1;
 }
 
+/** Unix seconds as git prints them, to epoch ms; null when empty or not a number. */
+function epochMs(seconds: string): number | null {
+  const value = Number(seconds);
+  return seconds === '' || !Number.isFinite(value) ? null : value * 1000;
+}
+
 async function readRefs(root: string): Promise<Refs> {
   const out = await git(
     root,
-    ['for-each-ref', '--format=%(objectname) %(refname) %(symref)', 'refs/heads', 'refs/remotes'],
+    [
+      'for-each-ref',
+      '--format=%(objectname) %(committerdate:unix) %(refname) %(symref)',
+      'refs/heads',
+      'refs/remotes',
+    ],
     REFS_MAX_BYTES
   );
-  const locals: Array<[string, string]> = [];
+  const locals: LocalRef[] = [];
   const copies = new Map<string, string[]>();
   const remotes = new Map<string, RemoteRef>();
   for (const line of out.split('\n')) {
     if (!line) continue;
     // A ref name cannot hold a space, so the split is exact.
-    const [tip, refname, symref = ''] = line.split(' ');
+    const [tip, date, refname, symref = ''] = line.split(' ');
     if (refname.startsWith(REMOTE_PREFIX)) remotes.set(refname, { commit: tip, symref });
     if (symref) continue;
     if (refname.startsWith(LOCAL_PREFIX)) {
-      locals.push([owned(refname.slice(LOCAL_PREFIX.length)), owned(tip)]);
+      locals.push({
+        name: owned(refname.slice(LOCAL_PREFIX.length)),
+        tip: owned(tip),
+        committedAt: epochMs(date),
+      });
     } else if (refname.startsWith(REMOTE_PREFIX)) {
       // The remote is the first path segment, as in stack.ts.
       const short = refname.slice(REMOTE_PREFIX.length);
@@ -172,8 +197,9 @@ async function readRefs(root: string): Promise<Refs> {
       copies.set(name, tips);
     }
   }
-  locals.sort(([a], [b]) => compareNames(a, b));
-  return { locals, copies, remotes };
+  locals.sort((a, b) => compareNames(a.name, b.name));
+  const digest = createHash('sha256').update(out).digest('hex');
+  return { locals, copies, remotes, digest };
 }
 
 /** Commits on `tip` that are on none of the copies. Hashes only, never names. */
@@ -190,10 +216,13 @@ interface Branches {
 async function readBranches(root: string, { locals, copies }: Refs): Promise<Branches> {
   const kept = locals.slice(0, MAX_WORK_BRANCHES);
   const branches = await Promise.all(
-    kept.map(async ([name, tip]): Promise<WorkBranch> => {
+    kept.map(async ({ name, tip, committedAt }): Promise<WorkBranch> => {
       const copyTips = copies.get(name);
-      if (copyTips === undefined) return { name, tip, remoteCopy: false, unpushed: null };
-      return { name, tip, remoteCopy: true, unpushed: await unpushedCount(root, tip, copyTips) };
+      if (copyTips === undefined) {
+        return { name, tip, remoteCopy: false, unpushed: null, committedAt };
+      }
+      const unpushed = await unpushedCount(root, tip, copyTips);
+      return { name, tip, remoteCopy: true, unpushed, committedAt };
     })
   );
   return { branches, capped: locals.length > kept.length };
@@ -230,15 +259,112 @@ async function readRemoteNames(repoPath: string): Promise<string[] | null> {
   }
 }
 
+interface Counts {
+  counted: WorktreeWithBase[];
+  branches: Branches;
+  refs: Refs;
+}
+
 /** One ref read gives both the mainlines, for the ahead-of-base counts, and the branches. */
 async function readCounts(
   repoPath: string,
   listed: RawWorktreeInfo[],
   savedBase: (worktreePath: string) => string | undefined
-): Promise<[WorktreeWithBase[], Branches]> {
+): Promise<Counts> {
   const [refs, remotes] = await Promise.all([readRefs(repoPath), readRemoteNames(repoPath)]);
   const mainlines = remotes === null ? null : mainlinesOf(remotes, refs.remotes);
-  return Promise.all([withBaseCounts(listed, mainlines, savedBase), readBranches(repoPath, refs)]);
+  const [counted, branches] = await Promise.all([
+    withBaseCounts(listed, mainlines, savedBase),
+    readBranches(repoPath, refs),
+  ]);
+  return { counted, branches, refs };
+}
+
+/** At most this many stack reads are kept. */
+export const MAX_KEPT_STACKS = 1024;
+
+/**
+ * Stack reads by worktree, its branch, trunk, HEAD and the state of every
+ * ref: the topology of the same commits never changes. The least recently used
+ * goes first past the limit. null: fewer than two layers.
+ */
+const keptStacks = new Map<string, string[] | null>();
+
+/** Drop every kept stack read (tests). */
+export function clearKeptStacks(): void {
+  keptStacks.clear();
+}
+
+/**
+ * A worktree on a branch that is not its base's, with commits over the
+ * base: the one kind that can sit on a stack. With none, HEAD is at the
+ * merge-base, and every unmerged branch would read as a layer above it.
+ */
+function stackReadable(wt: WorktreeWithBase): wt is WorktreeWithBase & {
+  branch: string;
+  head: string;
+  baseBranch: string;
+} {
+  if (wt.isBare || wt.branch === null || wt.head === null || wt.baseBranch === null) return false;
+  if (wt.aheadOfBase === 0) return false;
+  return wt.branch !== wt.baseBranch.slice(wt.baseBranch.indexOf('/') + 1);
+}
+
+/**
+ * The layers of a stack as branch names, bottom first. A layer is named by
+ * a local branch when one is there; else by a remote-tracking ref, minus
+ * its remote, as in stack.ts. Copies: a kept name must not pin git output.
+ */
+function layerNames(layers: readonly { name: string; tip: string }[], refs: Refs): string[] {
+  const localTips = new Map(refs.locals.map((local) => [local.name, local.tip]));
+  const names = new Set<string>();
+  for (const layer of layers) {
+    const local = localTips.get(layer.name) === layer.tip;
+    names.add(owned(local ? layer.name : layer.name.slice(layer.name.indexOf('/') + 1)));
+  }
+  return [...names];
+}
+
+/**
+ * The stack the worktree has checked out, read the way Compare's strip
+ * reads it, against the worktree's base. null with fewer than two layers,
+ * and when the read fails (logged).
+ */
+async function worktreeStack(wt: WorktreeWithBase, refs: Refs): Promise<string[] | null> {
+  if (!stackReadable(wt)) return null;
+  const key = owned([wt.path, wt.branch, wt.baseBranch, wt.head, refs.digest].join('\n'));
+  const hit = keptStacks.get(key);
+  if (hit !== undefined) {
+    keptStacks.delete(key);
+    keptStacks.set(key, hit);
+    return hit;
+  }
+  let layers: string[] | null;
+  try {
+    const names = layerNames(
+      (await getStack(wt.path, wt.baseBranch, { pooled: true })).layers,
+      refs
+    );
+    layers = names.length < 2 ? null : names;
+  } catch (err) {
+    logger.warn('Work scan: stack read failed', err, { worktree: wt.path });
+    return null;
+  }
+  keptStacks.set(key, layers);
+  if (keptStacks.size > MAX_KEPT_STACKS) {
+    const oldest = keptStacks.keys().next().value;
+    if (oldest !== undefined) keptStacks.delete(oldest);
+  }
+  return layers;
+}
+
+async function readStacks(counted: WorktreeWithBase[], refs: Refs): Promise<WorkLocalStack[]> {
+  const read = await Promise.all(counted.map((wt) => worktreeStack(wt, refs)));
+  const stacks: WorkLocalStack[] = [];
+  read.forEach((layers, i) => {
+    if (layers !== null) stacks.push({ worktree: counted[i].path, layers });
+  });
+  return stacks;
 }
 
 function commonDirOf(main: RawWorktreeInfo, repoPath: string): string {
@@ -257,12 +383,13 @@ export async function scanWorkRepo(repoPath: string): Promise<WorkRepoFacts | nu
   const commonDir = commonDirOf(main, repoPath);
 
   // Refs and config are shared by every worktree; the asked path exists.
-  const [changes, [counted, { branches, capped }], identities, drafts] = await Promise.all([
+  const [changes, { counted, branches: read, refs }, identities, drafts] = await Promise.all([
     Promise.all(listed.map(worktreeChanges)),
     readCounts(repoPath, listed, loadBaseBranchChoices()),
     readGithubIdentities(repoPath),
     listDrafts(commonDir),
   ]);
+  const stacks = await readStacks(counted, refs);
 
   const worktrees = counted.map((wt, i): WorkWorktree => ({
     path: wt.path,
@@ -282,9 +409,10 @@ export async function scanWorkRepo(repoPath: string): Promise<WorkRepoFacts | nu
     root,
     name: repoName(main),
     worktrees,
-    branches,
-    branchesCapped: capped,
+    branches: read.branches,
+    branchesCapped: read.capped,
     identities,
     drafts,
+    stacks,
   };
 }

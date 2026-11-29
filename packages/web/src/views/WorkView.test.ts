@@ -70,15 +70,16 @@ function facts(): WorkRepoFacts {
       },
     ],
     branches: [
-      { name: 'main', tip: 'm', remoteCopy: true, unpushed: 0 },
-      { name: 'nginx', tip: 'n', remoteCopy: true, unpushed: 2 },
-      { name: 'with-pr', tip: 'p', remoteCopy: true, unpushed: 0 },
-      { name: 'old', tip: 'o', remoteCopy: true, unpushed: 0 },
-      { name: 'stale', tip: 's', remoteCopy: true, unpushed: 0 },
+      { name: 'main', tip: 'm', remoteCopy: true, unpushed: 0, committedAt: null },
+      { name: 'nginx', tip: 'n', remoteCopy: true, unpushed: 2, committedAt: null },
+      { name: 'with-pr', tip: 'p', remoteCopy: true, unpushed: 0, committedAt: null },
+      { name: 'old', tip: 'o', remoteCopy: true, unpushed: 0, committedAt: null },
+      { name: 'stale', tip: 's', remoteCopy: true, unpushed: 0, committedAt: null },
     ],
     branchesCapped: false,
     identities: ['aerius/calculator'],
     drafts: [],
+    stacks: [],
   };
 }
 

@@ -34,7 +34,14 @@ function wt(path: string, branch: string | null, over: Partial<WorkWorktree> = {
 }
 
 function br(name: string, over: Partial<WorkBranch> = {}): WorkBranch {
-  return { name, tip: `${name}-tip`, remoteCopy: false, unpushed: null, ...over };
+  return {
+    name,
+    tip: `${name}-tip`,
+    remoteCopy: false,
+    unpushed: null,
+    committedAt: null,
+    ...over,
+  };
 }
 
 function draft(branch: string, top: string | null, over: Partial<DraftFacts> = {}): DraftFacts {
@@ -60,6 +67,7 @@ function repo(over: Partial<WorkRepoFacts> = {}): WorkRepoFacts {
     branchesCapped: false,
     identities: ['aerius/calculator', 'jornc/calculator'],
     drafts: [],
+    stacks: [],
     ...over,
   };
 }
@@ -834,6 +842,190 @@ describe('stacks', () => {
     const prs = [layer(1, 'a', 'b'), layer(2, 'b', 'a')];
     const work = classifyWork([], snapshot(prs), NO_MARKS, NOW).work;
     expect(work).toHaveLength(2);
+  });
+
+  /** A worktree on s3 whose stack is s1, s2, s3; s1 and s2 are in no worktree. */
+  function localStack(over: Partial<WorkRepoFacts> = {}): WorkRepoFacts {
+    return repo({
+      worktrees: [wt(ROOT, 'main', { isMain: true }), wt('/w/calc-s', 's3', { aheadOfBase: 3 })],
+      branches: [
+        br('main', { remoteCopy: true, unpushed: 0 }),
+        br('s1', { committedAt: NOW - 3 * DAY }),
+        br('s2', { committedAt: NOW - 2 * DAY }),
+        br('s3'),
+        br('backup'),
+      ],
+      stacks: [{ worktree: '/w/calc-s', layers: ['s1', 's2', 's3'] }],
+      ...over,
+    });
+  }
+
+  function stackOf(items: WorkItem[]): Map<string | null, WorkItem['stack']> {
+    return new Map(items.map((item) => [item.branch, item.stack]));
+  }
+
+  test("a worktree's stack is numbered from the bottom, and its lower layers are candidates", () => {
+    const result = classifyWork([localStack()], snapshot(), NO_MARKS, NOW);
+    expect(keys(result.candidates).sort()).toEqual(
+      [branchKey(ROOT, 's1'), branchKey(ROOT, 's2'), branchKey(ROOT, 's3')].sort()
+    );
+    const stacks = stackOf(result.candidates);
+    expect(stacks.get('s1')).toEqual({ position: 1, size: 3, root: 's1' });
+    expect(stacks.get('s2')).toEqual({ position: 2, size: 3, root: 's1' });
+    expect(stacks.get('s3')).toEqual({ position: 3, size: 3, root: 's1' });
+  });
+
+  test('a lower layer opens in the stack worktree, and its activity is its last commit', () => {
+    const result = classifyWork([localStack()], snapshot(), NO_MARKS, NOW);
+    const s1 = result.candidates.find((item) => item.branch === 's1')!;
+    expect(s1.open).toEqual({ path: '/w/calc-s', head: 's1' });
+    expect(s1.state).toBe('not-pushed');
+    expect(s1.lastActivity).toMatchObject({ at: NOW - 3 * DAY, kind: 'git' });
+  });
+
+  test('a branch on no stack and in no worktree stays hidden', () => {
+    const result = classifyWork([localStack()], snapshot(), NO_MARKS, NOW);
+    const all = [...result.work, ...result.candidates, ...result.older];
+    expect(all.map((item) => item.branch)).not.toContain('backup');
+  });
+
+  test('a layer whose stack has no other item stays hidden', () => {
+    const closedAt = '2026-10-01T10:00:00Z';
+    const r = repo({
+      worktrees: [wt(ROOT, 'main', { isMain: true }), wt('/w/calc-j', 'j', { head: 'pr-head' })],
+      branches: [
+        br('main', { remoteCopy: true, unpushed: 0 }),
+        br('j', { tip: 'pr-head' }),
+        br('old'),
+      ],
+      stacks: [{ worktree: '/w/calc-j', layers: ['j', 'old'] }],
+    });
+    const prs = [layer(1, 'j', 'main', { state: 'merged', mergedAt: closedAt, closedAt })];
+    const result = classifyWork([r], snapshot(prs), NO_MARKS, NOW);
+    const all = [...result.work, ...result.candidates, ...result.older, ...result.done];
+    expect(all).toEqual([]);
+  });
+
+  test('two clones of one GitHub repo each number their own PR stack', () => {
+    const clone = (root: string) =>
+      repo({
+        path: root,
+        root,
+        worktrees: [wt(root, 'main', { isMain: true })],
+        branches: [
+          br('main', { remoteCopy: true, unpushed: 0 }),
+          br('a', { remoteCopy: true, unpushed: 0, tip: 'pr-head' }),
+          br('b', { remoteCopy: true, unpushed: 0, tip: 'pr-head' }),
+        ],
+      });
+    const prs = [layer(1, 'a', 'main'), layer(2, 'b', 'a')];
+    const result = classifyWork([clone('/w/one'), clone('/w/two')], snapshot(prs), NO_MARKS, NOW);
+    const places = result.work.map((item) => [item.repoRoot, item.branch, item.stack?.position]);
+    expect(places.sort()).toEqual([
+      ['/w/one', 'a', 1],
+      ['/w/one', 'b', 2],
+      ['/w/two', 'a', 1],
+      ['/w/two', 'b', 2],
+    ]);
+    expect(result.work.every((item) => item.stack?.size === 2)).toBe(true);
+  });
+
+  test('an open PR stays where GitHub puts it, not on the branch it was cut from', () => {
+    const r = repo({
+      worktrees: [wt(ROOT, 'main', { isMain: true }), wt('/w/calc-cp', 'cp', { aheadOfBase: 4 })],
+      branches: [
+        br('main', { remoteCopy: true, unpushed: 0 }),
+        br('release', { remoteCopy: true, unpushed: 0, committedAt: NOW - DAY }),
+        br('cp', { remoteCopy: true, unpushed: 0 }),
+      ],
+      stacks: [{ worktree: '/w/calc-cp', layers: ['release', 'cp'] }],
+    });
+    const result = classifyWork([r], snapshot([layer(7, 'cp', 'release')]), NO_MARKS, NOW);
+    expect(only(result.work).stack).toBeNull();
+    expect([...result.candidates, ...result.older]).toEqual([]);
+  });
+
+  test("one active layer keeps the whole stack's candidates out of the fold", () => {
+    const old = localStack({
+      branches: [
+        br('main', { remoteCopy: true, unpushed: 0 }),
+        br('s1', { committedAt: NOW - 40 * DAY }),
+        br('s2', { committedAt: NOW - 30 * DAY }),
+        br('s3'),
+      ],
+    });
+    const result = classifyWork([old], snapshot(), NO_MARKS, NOW);
+    expect(result.older).toEqual([]);
+    expect(result.candidates.map((item) => item.branch).sort()).toEqual(['s1', 's2', 's3']);
+  });
+
+  test('PR layers and a local layer above them are one stack', () => {
+    const r = localStack({
+      branches: [
+        br('main', { remoteCopy: true, unpushed: 0 }),
+        br('s1', { remoteCopy: true, unpushed: 0, tip: 'pr-head' }),
+        br('s2', { remoteCopy: true, unpushed: 0, tip: 'pr-head' }),
+        br('s3'),
+      ],
+    });
+    const prs = [layer(1, 's1', 'main'), layer(2, 's2', 's1')];
+    const result = classifyWork([r], snapshot(prs), NO_MARKS, NOW);
+    const stacks = stackOf([...result.work, ...result.candidates]);
+    expect(stacks.get('s1')).toEqual({ position: 1, size: 3, root: 's1' });
+    expect(stacks.get('s2')).toEqual({ position: 2, size: 3, root: 's1' });
+    expect(stacks.get('s3')).toEqual({ position: 3, size: 3, root: 's1' });
+  });
+
+  test('a merged layer is left out, and the layers above it close up', () => {
+    const mergedAt = '2026-11-22T10:00:00Z';
+    const prs = [layer(1, 's1', 'main', { state: 'merged', mergedAt, closedAt: mergedAt })];
+    const result = classifyWork([localStack()], snapshot(prs), NO_MARKS, NOW);
+    expect(only(result.done).stack).toBeNull();
+    const stacks = stackOf(result.candidates);
+    expect(stacks.get('s2')).toEqual({ position: 1, size: 2, root: 's2' });
+    expect(stacks.get('s3')).toEqual({ position: 2, size: 2, root: 's2' });
+  });
+
+  test("an open PR's base wins over the worktree's stack", () => {
+    const r = localStack({
+      branches: [
+        br('main', { remoteCopy: true, unpushed: 0 }),
+        br('s1'),
+        br('s2', { remoteCopy: true, unpushed: 0, tip: 'pr-head' }),
+        br('s3'),
+      ],
+    });
+    const prs = [layer(9, 'other', 'main'), layer(2, 's2', 'other')];
+    const result = classifyWork([r], snapshot(prs), NO_MARKS, NOW);
+    const stacks = stackOf([...result.work, ...result.candidates, ...result.older]);
+    expect(stacks.get('other')).toEqual({ position: 1, size: 3, root: 'other' });
+    expect(stacks.get('s2')).toEqual({ position: 2, size: 3, root: 'other' });
+    expect(stacks.get('s3')).toEqual({ position: 3, size: 3, root: 'other' });
+    // Left alone in no worktree, s1 is no item.
+    expect(stacks.has('s1')).toBe(false);
+  });
+
+  test('a layer with no local branch links through its PR', () => {
+    const r = localStack({
+      branches: [br('main', { remoteCopy: true, unpushed: 0 }), br('s3')],
+      stacks: [{ worktree: '/w/calc-s', layers: ['s1', 's3'] }],
+    });
+    const result = classifyWork([r], snapshot([layer(1, 's1', 'main')]), NO_MARKS, NOW);
+    const s1 = result.work.find((item) => item.branch === 's1')!;
+    expect(s1.kind).toBe('pr');
+    expect(s1.stack).toEqual({ position: 1, size: 2, root: 's1' });
+    expect(only(result.candidates).stack).toEqual({ position: 2, size: 2, root: 's1' });
+  });
+
+  test("a review request never takes a layer's branch name", () => {
+    const r = localStack({
+      branches: [br('main', { remoteCopy: true, unpushed: 0 }), br('s3')],
+      stacks: [{ worktree: '/w/calc-s', layers: ['s1', 's3'] }],
+    });
+    const asked = layer(5, 's1', 'main', { author: 'someone', reviewRequested: true });
+    const result = classifyWork([r], snapshot([asked]), NO_MARKS, NOW);
+    expect(result.work.find((item) => item.pr === asked)?.stack).toBeNull();
+    expect(only(result.candidates).stack).toBeNull();
   });
 });
 

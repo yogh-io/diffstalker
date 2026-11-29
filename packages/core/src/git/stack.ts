@@ -9,8 +9,11 @@
  */
 
 import { createGit } from './gitClient.js';
+import { runGitPooled } from './worktree.js';
 import type { CompareStack, StackLayer } from '../types/stack.js';
-import type { SimpleGit } from 'simple-git';
+
+/** One git call: its arguments in, its stdout out. */
+type Raw = (args: string[]) => Promise<string>;
 
 /**
  * How far a first-parent walk goes before it stops. A branch further than
@@ -39,11 +42,7 @@ interface CandidateRef {
  * (`origin/HEAD`) are the remote's default pointer, not a branch of their
  * own, and are dropped by their `%(symref)` target being non-empty.
  */
-async function listCandidates(
-  git: SimpleGit,
-  trunk: string,
-  contains?: string
-): Promise<CandidateRef[]> {
+async function listCandidates(raw: Raw, trunk: string, contains?: string): Promise<CandidateRef[]> {
   const args = [
     'for-each-ref',
     '--format=%(objectname) %(refname) %(symref)',
@@ -51,7 +50,7 @@ async function listCandidates(
   ];
   if (contains !== undefined) args.push(`--contains=${contains}`);
   args.push('refs/heads', 'refs/remotes');
-  const out = await git.raw(args);
+  const out = await raw(args);
 
   const refs: CandidateRef[] = [];
   for (const line of out.split('\n')) {
@@ -114,8 +113,8 @@ function isPushed(ref: CandidateRef, pushed: Set<string>): boolean {
  * so a commit's index plus one is its distance from `from`. Capped at
  * STACK_WALK_LIMIT: past the cap the oldest commits are missing.
  */
-async function firstParentLine(git: SimpleGit, from: string, to: string): Promise<string[]> {
-  const out = await git.raw([
+async function firstParentLine(raw: Raw, from: string, to: string): Promise<string[]> {
+  const out = await raw([
     'rev-list',
     '--first-parent',
     `--max-count=${STACK_WALK_LIMIT}`,
@@ -139,8 +138,8 @@ interface Head {
  * name; every later read takes the tip from here, never the literal HEAD.
  * Detached, the symbolic name git prints is `HEAD` itself.
  */
-async function readHead(git: SimpleGit): Promise<Head> {
-  const out = await git.raw(['rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD']);
+async function readHead(raw: Raw): Promise<Head> {
+  const out = await raw(['rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD']);
   const [tip, symbolic] = out.split('\n');
   const branch = symbolic.startsWith(LOCAL_REF_PREFIX) ? symbolic.slice(LOCAL_REF_PREFIX.length) : null;
   return { tip, name: branch ?? 'HEAD', branch };
@@ -150,9 +149,9 @@ async function readHead(git: SimpleGit): Promise<Head> {
  * Of several commits, the ones no other commit in the set reaches — one
  * commit when the set is a chain, more when it forks.
  */
-async function independentTips(git: SimpleGit, tips: string[]): Promise<string[]> {
+async function independentTips(raw: Raw, tips: string[]): Promise<string[]> {
   if (tips.length < 2) return tips;
-  const out = await git.raw(['merge-base', '--independent', '--end-of-options', ...tips]);
+  const out = await raw(['merge-base', '--independent', '--end-of-options', ...tips]);
   return out.split('\n').filter(Boolean);
 }
 
@@ -226,27 +225,27 @@ function layersOnLine(
  * is simply not a layer, exactly as below HEAD.
  */
 async function layersAbove(
-  git: SimpleGit,
+  raw: Raw,
   trunk: string,
   headTip: string,
   locals: Map<string, string>,
   refsByTip: Map<string, CandidateRef[]>,
   pushed: Set<string>
 ): Promise<{ layers: StackLayer[]; forked: boolean }> {
-  const above = withoutRemoteCopies(await listCandidates(git, trunk, headTip), locals).filter(
+  const above = withoutRemoteCopies(await listCandidates(raw, trunk, headTip), locals).filter(
     (r) => r.tip !== headTip
   );
   const tips = [...new Set(above.map((r) => r.tip))];
   if (tips.length === 0) return { layers: [], forked: false };
 
-  let tops = await independentTips(git, tips);
+  let tops = await independentTips(raw, tips);
   if (tops.length > 1) {
     const pushedTips = [...new Set(above.filter((r) => isPushed(r, pushed)).map((r) => r.tip))];
-    if (pushedTips.length > 0) tops = await independentTips(git, pushedTips);
+    if (pushedTips.length > 0) tops = await independentTips(raw, pushedTips);
   }
   if (tops.length !== 1) return { layers: [], forked: true };
 
-  const line = await firstParentLine(git, headTip, tops[0]);
+  const line = await firstParentLine(raw, headTip, tops[0]);
   return { layers: layersOnLine(line, refsByTip, null, pushed), forked: false };
 }
 
@@ -273,24 +272,35 @@ function withoutUnpushedInside(layers: StackLayer[], pushedTips: Set<string>): S
   return kept.reverse();
 }
 
+function rawGit(repoPath: string, pooled: boolean): Raw {
+  const git = createGit(repoPath);
+  if (!pooled) return (args) => git.raw(args);
+  return (args) => runGitPooled(() => git.raw(args));
+}
+
 /**
  * The stack from `trunk` to HEAD and above it, bottom to top. Empty
  * layers when trunk and HEAD share no history. The HEAD layer is always
  * present, named after the checked-out branch (or `HEAD` when detached)
- * when no ref sits at its tip.
+ * when no ref sits at its tip. `pooled` runs every git call in the shared
+ * pool, for the Work scan, which reads one stack per worktree.
  */
-export async function getStack(repoPath: string, trunk: string): Promise<CompareStack> {
-  const git = createGit(repoPath);
-  const head = await readHead(git);
+export async function getStack(
+  repoPath: string,
+  trunk: string,
+  { pooled = false }: { pooled?: boolean } = {}
+): Promise<CompareStack> {
+  const raw = rawGit(repoPath, pooled);
+  const head = await readHead(raw);
 
   // Same probe as compareCommitted: with no common ancestor git exits 1
   // with empty output, which simple-git resolves to ''.
-  const mergeBase = (await git.raw(['merge-base', '--end-of-options', trunk, head.tip])).trim();
+  const mergeBase = (await raw(['merge-base', '--end-of-options', trunk, head.tip])).trim();
   if (!mergeBase) return { trunk, layers: [], forkedAbove: false };
 
   const [allCandidates, line] = await Promise.all([
-    listCandidates(git, trunk),
-    firstParentLine(git, mergeBase, head.tip),
+    listCandidates(raw, trunk),
+    firstParentLine(raw, mergeBase, head.tip),
   ]);
   const locals = localTips(allCandidates);
   const pushed = pushedNames(allCandidates);
@@ -310,7 +320,7 @@ export async function getStack(repoPath: string, trunk: string): Promise<Compare
     below.push({ name: head.name, refs: [], tip: head.tip, commits: 0, isHead: true });
   }
 
-  const above = await layersAbove(git, trunk, head.tip, locals, refsByTip, pushed);
+  const above = await layersAbove(raw, trunk, head.tip, locals, refsByTip, pushed);
   return {
     trunk,
     layers: withoutUnpushedInside([...below, ...above.layers], pushedTips),

@@ -260,6 +260,22 @@ export interface WorkBranch {
   remoteCopy: boolean;
   /** Commits on the tip that are on no remote copy; null without a copy. */
   unpushed: number | null;
+  /** When the tip commit was made (committer date), epoch ms; null when unknown. */
+  committedAt: number | null;
+}
+
+/**
+ * The stack of branches a worktree has checked out, as Compare's strip
+ * reads it (docs/stacked-compare.md §3).
+ */
+export interface WorkLocalStack {
+  /** The worktree it was read from. */
+  worktree: string;
+  /**
+   * The layers' branch names, bottom first; two or more. A layer with no
+   * local branch is named after its remote branch, without the remote.
+   */
+  layers: string[];
 }
 
 /** `POST /work/repo`: what one repo holds. Facts only, no judgement. */
@@ -281,6 +297,8 @@ export interface WorkRepoFacts {
   /** `owner/name` of every GitHub remote, lowercased, no repeats. */
   identities: string[];
   drafts: DraftFacts[];
+  /** One per worktree whose checked-out branch is in a stack. */
+  stacks: WorkLocalStack[];
 }
 
 /** The page scans at most this many repos at once. */
@@ -361,13 +379,17 @@ export interface WorkItemTarget {
 export type WorkStage =
   'local' | 'pushed' | 'draft' | 'review' | 'changes' | 'approved' | 'merged' | 'closed' | 'gone';
 
-/** An open PR whose base is another open PR's head, or that is such a base. */
+/**
+ * An item that sits on another item, or that another sits on. An open PR
+ * sits on the open PR whose head is its base, or on nothing. Any other
+ * item sits on the item below it in a worktree's stack (`WorkLocalStack`).
+ */
 export interface WorkStack {
-  /** 1 is the bottom: the PR that merges into the trunk. */
+  /** 1 is the bottom: the layer that merges into the trunk. */
   position: number;
-  /** Open PRs in the stack. */
+  /** Items in the stack. */
   size: number;
-  /** The bottom PR's head branch; the same for every member, so it groups them. */
+  /** The bottom item's branch; the same for every member, so it groups them. */
   root: string;
 }
 
