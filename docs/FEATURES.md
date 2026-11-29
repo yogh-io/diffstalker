@@ -843,8 +843,11 @@ change it makes on GitHub.
   replaces only the PR's top zone, keeping everything below the `---` line
   as GitHub has it. It refuses while the words hold a placeholder, are not
   saved, or when GitHub's top zone changed since it was shown. The
-  editor saves `top.md` 400 ms after the last keystroke; if another tab or an
-  editor changed the file first, the panel says **changed elsewhere**, keeps
+  editor saves `top.md` 400 ms after the last keystroke. The line under it
+  says **saving…** (a pulsing dot) until the write lands, then **saved
+  14:02** with a green check (the exact time on hover); a draft read from
+  disk says **saved**, and an emptied one **cleared 14:02**. If another tab
+  or an editor changed the file first, the panel says **changed elsewhere**, keeps
   what was typed, and saves nothing until **reload**. Switching branch or
   repo, or closing the panel, first saves what is waiting. An empty editor
   deletes the draft. An agent's suggestion (`top.suggested.md`) shows greyed

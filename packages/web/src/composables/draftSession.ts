@@ -52,6 +52,8 @@ export interface DraftSession {
   /** The top.md version `text` was last saved over or read from. */
   readonly baseVersion: string;
   readonly save: DraftSaveState;
+  /** When this session last wrote top.md, epoch ms; null since the text was read from the file. */
+  readonly savedAt: number | null;
   readonly error: string | null;
   readonly pr: BranchPr | null;
   readonly loading: boolean;
@@ -91,6 +93,7 @@ export function createDraftSession(target: () => DraftTarget | null): DraftSessi
   const text = shallowRef('');
   const baseVersion = shallowRef<string>(DRAFT_VERSION_ABSENT);
   const save = shallowRef<DraftSaveState>('idle');
+  const savedAt = shallowRef<number | null>(null);
   const error = shallowRef<string | null>(null);
   const pr = shallowRef<BranchPr | null>(null);
   const loading = shallowRef(false);
@@ -134,6 +137,7 @@ export function createDraftSession(target: () => DraftTarget | null): DraftSessi
     text.value = next.top ?? '';
     baseVersion.value = next.version;
     save.value = 'idle';
+    savedAt.value = null;
     error.value = null;
   }
 
@@ -201,6 +205,7 @@ export function createDraftSession(target: () => DraftTarget | null): DraftSessi
     prefillAllowed = true;
     baseVersion.value = DRAFT_VERSION_ABSENT;
     save.value = 'idle';
+    savedAt.value = null;
     error.value = null;
     pr.value = null;
     loading.value = false;
@@ -241,6 +246,7 @@ export function createDraftSession(target: () => DraftTarget | null): DraftSessi
       draft.value = next;
       baseVersion.value = next.version;
       save.value = pendingWrite ? 'dirty' : 'idle';
+      savedAt.value = Date.now();
       error.value = null;
     } catch (err) {
       if (gen !== generation) return null;
@@ -306,7 +312,9 @@ export function createDraftSession(target: () => DraftTarget | null): DraftSessi
         branch: at.branch,
         version: baseVersion.value,
       });
-      if (gen === generation) takeAll(next);
+      if (gen !== generation) return;
+      takeAll(next);
+      savedAt.value = Date.now();
     } catch (err) {
       if (gen !== generation) return;
       logFailure('start from the suggestion', err, { branch: at.branch });
@@ -478,6 +486,7 @@ export function createDraftSession(target: () => DraftTarget | null): DraftSessi
     text,
     baseVersion,
     save,
+    savedAt,
     error,
     pr,
     loading,

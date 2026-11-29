@@ -113,7 +113,9 @@ describe('suggestion', () => {
     expect(
       (wrapper.find('[data-testid="draft-editor"]').element as HTMLTextAreaElement).value
     ).toBe('Agent words');
-    expect(wrapper.find('[data-testid="draft-save-line"]').text()).toBe('agent text, not edited');
+    expect(wrapper.find('[data-testid="draft-save-line"]').text()).toMatch(
+      /^saved \d.* · agent text, not edited$/
+    );
   });
 
   test('with top.md written it sits collapsed below, with no button', async () => {
@@ -128,6 +130,52 @@ describe('suggestion', () => {
   test('no suggestion, no box', async () => {
     const wrapper = await mountPanel();
     expect(wrapper.find('[data-testid="draft-suggestion"]').exists()).toBe(false);
+  });
+});
+
+describe('the save line', () => {
+  function line(wrapper: VueWrapper): string {
+    return wrapper.find('[data-testid="draft-save-line"]').text();
+  }
+
+  test('says "saving…" while typing, then "saved" with the time and a check', async () => {
+    vi.useFakeTimers();
+    try {
+      const wrapper = await mountPanel();
+      expect(line(wrapper)).toBe('');
+      await wrapper.find('[data-testid="draft-editor"]').setValue('New words');
+      expect(line(wrapper)).toBe('saving…');
+      expect(wrapper.find('[data-icon="pending"]').exists()).toBe(true);
+      vi.advanceTimersByTime(400);
+      await flushPromises();
+      expect(line(wrapper)).toMatch(/^saved \d/);
+      expect(wrapper.find('[data-icon="check"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="draft-save-status"]').attributes('data-tip')).toMatch(
+        /^Saved to top\.md at /
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('a top.md read from disk says "saved", with no time', async () => {
+    onDisk = draftOf({ top: 'Mine', version: 'v1' });
+    const wrapper = await mountPanel();
+    expect(line(wrapper)).toBe('saved');
+  });
+
+  test('a cleared editor says top.md is gone', async () => {
+    vi.useFakeTimers();
+    try {
+      onDisk = draftOf({ top: 'Mine', version: 'v1' });
+      const wrapper = await mountPanel();
+      await wrapper.find('[data-testid="draft-editor"]').setValue('');
+      vi.advanceTimersByTime(400);
+      await flushPromises();
+      expect(line(wrapper)).toMatch(/^cleared \d/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

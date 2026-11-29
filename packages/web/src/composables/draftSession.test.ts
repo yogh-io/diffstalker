@@ -140,6 +140,36 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+describe('savedAt', () => {
+  test('is null for text read from the file, and the time of a save once one lands', async () => {
+    disk('main').top = 'On disk';
+    const { session: on } = await opened();
+    expect(on.savedAt).toBeNull();
+
+    vi.setSystemTime(Date.parse('2026-11-29T14:02:00Z'));
+    on.setText('Typed');
+    expect(on.save).toBe('dirty');
+    expect(on.savedAt).toBeNull();
+    vi.advanceTimersByTime(DRAFT_SAVE_DELAY_MS);
+    await flushPromises();
+    expect(on.save).toBe('idle');
+    expect(on.savedAt).toBe(Date.parse('2026-11-29T14:02:00Z') + DRAFT_SAVE_DELAY_MS);
+  });
+
+  test('a failed save keeps no time; a reload drops it', async () => {
+    const { session: on } = await opened();
+    await typeAndSave(on, 'First');
+    expect(on.savedAt).not.toBeNull();
+    await on.reload();
+    expect(on.savedAt).toBeNull();
+
+    disk('main').version += 5;
+    await typeAndSave(on, 'Second');
+    expect(on.save).toBe('conflict');
+    expect(on.savedAt).toBeNull();
+  });
+});
+
 describe('target change', () => {
   test('pending text goes to the old target at once, then the new one loads', async () => {
     const { session, target } = await opened();

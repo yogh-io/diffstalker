@@ -64,6 +64,7 @@ export const useDraftStore = defineStore('draft', () => {
   const githubTop = computed(() => session.value?.githubTop ?? null);
   const prefilled = computed(() => session.value?.prefilled ?? false);
   const pushing = computed(() => session.value?.pushing ?? false);
+  const savedAt = computed(() => session.value?.savedAt ?? null);
 
   function target(): DraftTarget | null {
     const id = repo.repoId;
@@ -163,6 +164,7 @@ export const useDraftStore = defineStore('draft', () => {
     text,
     baseVersion,
     save,
+    savedAt,
     error,
     pr,
     loading,

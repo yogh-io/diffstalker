@@ -756,7 +756,12 @@ and branch; Compare's store picks the branch and feeds it `draft-change`.
   PR). "check again" reads that one PR fresh when one is known, else asks
   for every PR.
 - Saving: 400 ms after the last keystroke, `PUT /repos/:id/draft` with the
-  text and the `version` it was based on. A version mismatch (a second tab
+  text and the `version` it was based on. The line under the editor says
+  `saving…` from the first keystroke until the write lands, then `saved
+  14:02` with a check (the time in seconds on hover). Text read from disk
+  says `saved` with no time; an empty editor that removed `top.md` says
+  `cleared 14:02`. A draft from elsewhere replacing the text drops the
+  time. A version mismatch (a second tab
   saved first) is a 409; the panel shows "changed elsewhere" with a reload
   button and keeps the unsaved text in the editor until then. An empty
   editor deletes `top.md` and `adopted` (and the branch's directory when

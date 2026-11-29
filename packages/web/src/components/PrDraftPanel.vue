@@ -31,6 +31,8 @@ import {
   replaceTopZone,
 } from '@diffstalker/core/view/prBody';
 import { checkedLine, ghNotice } from '../utils/workFormat';
+import WorkIcon from './WorkIcon.vue';
+import type { PrDraft } from '@diffstalker/core/types/work';
 
 const props = defineProps<{ session?: DraftSession }>();
 
@@ -109,17 +111,49 @@ const prNote = computed<string | null>(() => {
   return `No PR for this branch${checked}`;
 });
 
-const saveLine = computed<string | null>(() => {
+/** The line under the editor: on its way to top.md, there, or why not. */
+interface SaveStatus {
+  kind: 'saving' | 'saved' | 'warn';
+  text: string;
+  tip?: string;
+}
+
+function clock(ms: number, withSeconds = false): string {
+  const seconds = withSeconds ? { second: '2-digit' as const } : {};
+  return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', ...seconds });
+}
+
+/** With nothing waiting: saved by this panel (with the time), or the file as it was read. */
+function settledStatus(savedAt: number | null, file: PrDraft | null): SaveStatus | null {
+  const adopted = file?.adoptedUnedited ? ' · agent text, not edited' : '';
+  if (savedAt !== null && !file?.top) {
+    return {
+      kind: 'saved',
+      text: `cleared ${clock(savedAt)}`,
+      tip: 'Empty, so top.md was removed',
+    };
+  }
+  if (savedAt !== null) {
+    const tip = `Saved to top.md at ${clock(savedAt, true)}`;
+    return { kind: 'saved', text: `saved ${clock(savedAt)}${adopted}`, tip };
+  }
+  if (file?.top != null) {
+    return { kind: 'saved', text: `saved${adopted}`, tip: 'The editor holds what top.md holds' };
+  }
+  return null;
+}
+
+const saveStatus = computed<SaveStatus | null>(() => {
   switch (draft.value.save) {
     case 'dirty':
     case 'saving':
-      return 'saving…';
+      return { kind: 'saving', text: 'saving…' };
     case 'conflict':
-      return 'changed elsewhere';
+      return { kind: 'warn', text: 'changed elsewhere' };
     case 'error':
-      return draft.value.error;
+      return { kind: 'warn', text: draft.value.error ?? 'Could not save' };
     default:
-      return draft.value.draft?.adoptedUnedited ? 'agent text, not edited' : null;
+      return settledStatus(draft.value.savedAt, draft.value.draft);
   }
 });
 
@@ -220,9 +254,15 @@ function onInput(event: Event): void {
       ></textarea>
       <p class="save-line" data-testid="draft-save-line">
         <span
-          v-if="saveLine"
-          :class="{ warn: draft.save === 'conflict' || draft.save === 'error' }"
-          >{{ saveLine }}</span
+          v-if="saveStatus"
+          class="save-status"
+          :class="saveStatus.kind"
+          :data-tip="saveStatus.tip"
+          data-testid="draft-save-status"
+          ><WorkIcon v-if="saveStatus.kind === 'saving'" name="pending" /><WorkIcon
+            v-else-if="saveStatus.kind === 'saved'"
+            name="check"
+          />{{ saveStatus.text }}</span
         >
         <button
           v-if="draft.save === 'conflict'"
@@ -441,6 +481,35 @@ function onInput(event: Event): void {
   gap: 0.5rem;
   min-height: 1.2em;
   color: var(--text-dim);
+}
+
+.save-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.save-status.saved .work-icon {
+  color: var(--add);
+}
+
+.save-status.saving .work-icon {
+  animation: save-pulse 1s ease-in-out infinite alternate;
+}
+
+@keyframes save-pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .save-status.saving .work-icon {
+    animation: none;
+  }
 }
 
 .suggestion,
