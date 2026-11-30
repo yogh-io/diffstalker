@@ -464,6 +464,40 @@ describe('PRs with no local branch', () => {
     });
   });
 
+  test('with two clones of the repo, the most recently used one takes the PR', () => {
+    const stale = repo({
+      path: '/w/calc.old',
+      root: '/w/calc.old',
+      name: 'calc.old',
+      worktrees: [wt('/w/calc.old', 'main', { isMain: true, lastActivity: NOW - 150 * DAY })],
+    });
+    const live = repo({
+      worktrees: [
+        wt(ROOT, 'main', { isMain: true, lastActivity: NOW - 90 * DAY }),
+        wt('/w/calc-x', 'x', { lastActivity: NOW - 200 * DAY, changedAt: NOW - DAY }),
+      ],
+    });
+    for (const order of [
+      [stale, live],
+      [live, stale],
+    ]) {
+      const item = only(classifyWork(order, snapshot([pr(1, 'nowhere')]), NO_MARKS, NOW).work);
+      expect(item).toMatchObject({ kind: 'pr', repoRoot: ROOT, repoName: 'calc' });
+    }
+  });
+
+  test('two clones used equally long ago: the PR goes under the first root, whatever the scan order', () => {
+    const a = repo({ path: '/w/a', root: '/w/a', name: 'a', worktrees: [wt('/w/a', 'main')] });
+    const b = repo({ path: '/w/b', root: '/w/b', name: 'b', worktrees: [wt('/w/b', 'main')] });
+    for (const order of [
+      [a, b],
+      [b, a],
+    ]) {
+      const item = only(classifyWork(order, snapshot([pr(1, 'nowhere')]), NO_MARKS, NOW).work);
+      expect(item.repoRoot).toBe('/w/a');
+    }
+  });
+
   test('a fork PR is matched through the upstream identity', () => {
     const fork = pr(9087, 'x', { headOwner: 'JornC', repo: 'aerius/calculator' });
     const upstreamOnly = withFeature();

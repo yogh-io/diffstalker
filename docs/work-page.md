@@ -302,6 +302,24 @@ could start scans and time them. Same reasoning as search being POST
   worktree when that worktree has the branch checked out.
 - A PR with no matching repo, or no local branch, is still Work: it shows
   with a link to the PR and the reason (`no local clone`, `no local branch`).
+  When two clones have the PR's repo as a remote, such a PR goes under the
+  one with the newest commit, checkout or edit in any of its worktrees, so
+  a stale second clone does not take it. On a tie, the root that sorts
+  first: scans answer in any order. Added 2026-11-30, after PRs landed
+  under a clone from June.
+- Limit: a branch is matched to its PR by name only, and so is its remote
+  copy. A branch pushed under another name (`git push upstream
+  x:stack/x`) gets no PR on the page and shows as not pushed. The fix is
+  to give the local branch the PR head's name; `/stack-pr` pushes under
+  the same name. Weighed on 2026-11-30 and left out:
+  - Matching on the configured upstream (`branch.<name>.merge`). It would
+    also have to change the "pushed" rule and the daemon's PR lookup (the
+    draft panel and "Update GitHub"), or the row and the panel disagree.
+    The case that raised it had no upstream set, so it would not have
+    helped.
+  - Matching on the tip (`headRefOid`). A new stack layer has the same tip
+    as the layer below it until its first commit, so it would link the
+    wrong PR. A guess shown as a fact.
 
 ### 4.5 Verified 2026-11-23
 

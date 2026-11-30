@@ -595,6 +595,31 @@ const EMPTY_FACTS: WorkItemFacts = {
 
 const NO_TIMES: WorkLocalTimes = { edited: null, git: null, draft: null };
 
+/** The newest commit, checkout or edit in any worktree of a clone. */
+function cloneActivity(repo: WorkRepoFacts): number {
+  let newest = -Infinity;
+  for (const worktree of repo.worktrees) {
+    newest = Math.max(newest, worktree.lastActivity ?? -Infinity, worktree.changedAt ?? -Infinity);
+  }
+  return newest;
+}
+
+/** Of the clones with the PR's repo as a remote, the most recently used one. */
+function cloneFor(pr: PrInfo, repos: readonly WorkRepoFacts[]): WorkRepoFacts | null {
+  let best: WorkRepoFacts | null = null;
+  for (const repo of repos) {
+    if (!repo.identities.includes(pr.repoKey)) continue;
+    if (best === null) {
+      best = repo;
+      continue;
+    }
+    const [mine, theirs] = [cloneActivity(repo), cloneActivity(best)];
+    // Ties go by root: scans answer in any order.
+    if (mine !== theirs ? mine > theirs : repo.root < best.root) best = repo;
+  }
+  return best;
+}
+
 /** A PR that no local branch took: it only links to GitHub. */
 function prOnlyItem(pr: PrInfo, repos: readonly WorkRepoFacts[], context: Context): WorkItem {
   const { marks } = context;
@@ -602,7 +627,7 @@ function prOnlyItem(pr: PrInfo, repos: readonly WorkRepoFacts[], context: Contex
   const tracked = marks.tracked[key] !== undefined;
   const state = prState(pr);
   const lastActivity = activityOf(NO_TIMES, pr, context.viewer);
-  const clone = repos.find((repo) => repo.identities.includes(pr.repoKey)) ?? null;
+  const clone = cloneFor(pr, repos);
   return {
     key,
     kind: 'pr',
