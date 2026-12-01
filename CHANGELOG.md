@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.5] - 2026-12-01
+
+### Changed
+
+- **The PR draft editor shows when your words are saved.** The line under
+  the editor said `saving…` and then went blank. Now it says `saved 14:02`
+  with a check once the write lands (the exact time on hover), `saved` for
+  text read from disk, and `cleared 14:02` when an empty editor removed
+  `top.md`.
+
+### Fixed
+
+- **A PR with no local branch stays under one clone.** With two clones of
+  one GitHub repo, the Work page filed such a PR under whichever clone's
+  scan answered first. That could be a stale clone, and it could change on
+  every refresh. Now it goes under the clone with the newest commit,
+  checkout or edit.
+
 ## [0.14.4] - 2026-11-29
 
 ### Added
