@@ -17,8 +17,10 @@ import type {
   WorkItemFacts,
   WorkItemNote,
   WorkItemState,
+  WorkItemTarget,
   WorkStage,
 } from '@diffstalker/core/types/work';
+import { buildUrlPath } from '@diffstalker/core/view/urlGrammar';
 import type { WorkWindow } from '../prefs';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -341,6 +343,14 @@ export function attentionLines(item: WorkItem): string[] {
     );
     return `Changes requested by ${waiting.join(', ')}, not asked to review again yet`;
   });
+}
+
+/**
+ * The URL of an item's Compare, for opening it in a new tab. The path stays
+ * absolute; the app rewrites it to the `~` form once it lands.
+ */
+export function compareUrl(target: WorkItemTarget): string {
+  return buildUrlPath({ view: 'compare', repoPath: target.path, head: target.head });
 }
 
 /**

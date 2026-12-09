@@ -17,6 +17,7 @@ import { useRepoStore } from '../stores/repo';
 import { useUiStore } from '../stores/ui';
 import { useActiveWorktrees } from '../composables/useActiveWorktrees';
 import { basename } from '../utils/format';
+import { isPlainClick } from '../utils/plainClick';
 import RepoSwitcher from './RepoSwitcher.vue';
 import WorktreeSwitcher from './WorktreeSwitcher.vue';
 
@@ -85,8 +86,7 @@ const errorLine = computed(() =>
  * a middle click opens /work in a new tab; a plain click stays in the app.
  */
 function onBrandClick(event: MouseEvent): void {
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
-    return;
+  if (!isPlainClick(event)) return;
   event.preventDefault();
   ui.setWorkOpen(!ui.workOpen);
 }

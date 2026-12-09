@@ -1032,7 +1032,11 @@ change it makes on GitHub.
   **Open in Compare**, **Open #N on GitHub**, **Dismiss**, and the PR draft
   panel for that branch. The compare button on the row opens Compare in
   its worktree, or in the main worktree with `?head=` when it is checked
-  out nowhere; a PR with no local clone or branch has none. **Track** moves
+  out nowhere; a PR with no local clone or branch has none. The compare
+  button and the PR number are links: a Ctrl or middle click opens them in
+  a new tab. Links are in the accent colour (in the fold-out with an arrow,
+  → for Compare and ↗ for GitHub); buttons that act in place have a border
+  or stay grey. **Track** moves
   a candidate to Work, **Stop tracking** undoes that, and **Dismiss** hides
   any item until something about it changes (a new commit, uncommitted
   changes appearing or going away, a draft edit, a PR update); dismissed

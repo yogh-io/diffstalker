@@ -1,15 +1,18 @@
 <script setup lang="ts">
 /**
  * A Work row's fold-out: what happened lately (PR events and local work,
- * newest first), the facts behind the row's icons, the actions, and the PR
- * draft editor for a local branch.
+ * newest first), the facts behind the row's icons, the links and actions,
+ * and the PR draft editor for a local branch. Links open a page and look
+ * like links; actions act in place and look like buttons.
  */
 
 import { computed } from 'vue';
 import WorkDraftEditor from './WorkDraftEditor.vue';
 import { useWorkStore } from '../stores/work';
+import { isPlainClick } from '../utils/plainClick';
 import {
   attentionLines,
+  compareUrl,
   formatAgo,
   formatFull,
   itemDetails,
@@ -47,6 +50,12 @@ const copyLabel = computed(() => {
   return 'Copy for a session';
 });
 
+function openCompare(event: MouseEvent): void {
+  if (!isPlainClick(event)) return;
+  event.preventDefault();
+  emit('open');
+}
+
 /** A local branch with a checkout to open the repo from: its draft can be edited here. */
 const draftAt = computed(() => {
   const { item } = props;
@@ -80,7 +89,25 @@ const draftAt = computed(() => {
         </template>
       </dl>
       <div class="actions">
-        <button v-if="item.open" class="action" @click="emit('open')">Open in Compare</button>
+        <span v-if="item.open || item.pr" class="links">
+          <a
+            v-if="item.open"
+            class="link"
+            data-testid="work-detail-compare"
+            :href="compareUrl(item.open)"
+            @click="openCompare"
+            >Open in Compare <span aria-hidden="true">&rarr;</span></a
+          >
+          <a
+            v-if="item.pr"
+            class="link"
+            data-testid="work-detail-github"
+            :href="item.pr.url"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Open #{{ item.pr.number }} on GitHub <span aria-hidden="true">&nearr;</span></a
+          >
+        </span>
         <button
           class="action"
           data-testid="work-detail-copy"
@@ -89,14 +116,6 @@ const draftAt = computed(() => {
         >
           {{ copyLabel }}
         </button>
-        <a
-          v-if="item.pr"
-          class="action"
-          :href="item.pr.url"
-          target="_blank"
-          rel="noopener noreferrer"
-          >Open #{{ item.pr.number }} on GitHub</a
-        >
         <button
           v-if="item.tracked"
           class="action"
@@ -224,17 +243,37 @@ const draftAt = computed(() => {
   gap: 0.375rem;
 }
 
-.action {
-  padding: 0.125rem 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: 3px;
+.links {
+  display: inline-flex;
+  gap: 0.75rem;
+  margin-right: 0.5rem;
+}
+
+.action,
+.link {
+  padding: 0.125rem 0;
+  border: 1px solid transparent;
   font-size: var(--fs-small);
+}
+
+.action {
+  padding-inline: 0.5rem;
+  border-color: var(--border);
+  border-radius: 3px;
   color: var(--text);
-  text-decoration: none;
 }
 
 .action:hover {
   border-color: var(--text-dim);
+}
+
+.link {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.link:hover {
+  text-decoration: underline;
 }
 
 @media (max-width: 48rem) {

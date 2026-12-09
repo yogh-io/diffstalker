@@ -6,6 +6,8 @@
  *
  * A click on the line opens or closes the fold-out. The PR number is a
  * link to GitHub and the compare button opens Compare: one click each.
+ * Both are real links, so a Ctrl or middle click opens a new tab. Links
+ * are in the accent colour; buttons that act in place are not.
  */
 
 import { computed, ref } from 'vue';
@@ -13,7 +15,9 @@ import WorkIcon from './WorkIcon.vue';
 import WorkRowDetail from './WorkRowDetail.vue';
 import { useCopy } from '../composables/useCopy';
 import { useWorkStore } from '../stores/work';
+import { isPlainClick } from '../utils/plainClick';
 import {
+  compareUrl,
   NOTE_LABELS,
   NOTE_SHORT,
   attentionLines,
@@ -39,6 +43,12 @@ const expanded = ref(false);
 
 function toggle(): void {
   expanded.value = !expanded.value;
+}
+
+function openCompare(event: MouseEvent): void {
+  if (!isPlainClick(event)) return;
+  event.preventDefault();
+  emit('open', props.item);
 }
 
 const level = computed(() => STAGE_LEVEL[props.item.stage]);
@@ -275,16 +285,17 @@ const nameTitle = computed(() => {
         >
           <WorkIcon :name="copyState === 'copied' ? 'check' : 'copy'" />
         </button>
-        <button
+        <a
           v-if="item.open"
-          class="icon-btn"
+          class="icon-btn link"
           data-testid="work-compare"
+          :href="compareUrl(item.open)"
           :data-tip="`Open ${item.branch ?? 'this worktree'} in Compare`"
           :aria-label="`Open ${item.branch ?? 'this worktree'} in Compare`"
-          @click.stop="emit('open', item)"
+          @click.stop="openCompare"
         >
           <WorkIcon name="compare" />
-        </button>
+        </a>
         <button
           class="icon-btn expand"
           data-testid="work-expand"
@@ -565,6 +576,10 @@ const nameTitle = computed(() => {
 .icon-btn:hover {
   color: var(--text);
   background: var(--border);
+}
+
+.icon-btn.link {
+  color: var(--accent);
 }
 
 .expand .work-icon {

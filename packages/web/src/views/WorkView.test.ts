@@ -769,4 +769,50 @@ describe('opening a row in Compare', () => {
     expect(pick).toHaveBeenCalledWith({ head: null });
     expect(fake.calls.filter((c) => c.method === 'POST' && c.url === '/repos')).toHaveLength(0);
   });
+
+  test('the fold-out link opens Compare the same way', async () => {
+    const wrapper = await mountPage();
+    const ui = useUiStore();
+    const repo = useRepoStore();
+    const daemon = useDaemonStore();
+    ui.openWork();
+    daemon.repos = [{ id: 'r9', path: '/w/calc-pr', branch: 'with-pr' }];
+    daemon.activeRepoId = 'r9';
+    repo.repoId = 'r9';
+    repo.repoPath = '/w/calc-pr';
+    const pick = vi.spyOn(repo, 'setComparePick').mockResolvedValue();
+    const row = rowsOf(wrapper, 'work')[0];
+    await expand(row);
+
+    await row.find('[data-testid="work-detail-compare"]').trigger('click');
+    await flushPromises();
+    expect(ui.workOpen).toBe(false);
+    expect(ui.activeView).toBe('compare');
+    expect(pick).toHaveBeenCalledWith({ head: null });
+  });
+
+  test('both compare controls are links to that Compare; a Ctrl click is left to the browser', async () => {
+    const wrapper = await mountPage();
+    const ui = useUiStore();
+    ui.openWork();
+    const row = rowsOf(wrapper, 'work')[0];
+    await expand(row);
+
+    for (const testid of ['work-compare', 'work-detail-compare']) {
+      const link = row.find(`[data-testid="${testid}"]`);
+      expect(link.element.tagName).toBe('A');
+      expect(link.attributes('href')).toBe('/compare/w/calc-pr');
+      let prevented: boolean | null = null;
+      // Runs after the component's own listener, and keeps happy-dom from navigating.
+      link.element.addEventListener('click', (event) => {
+        prevented = event.defaultPrevented;
+        event.preventDefault();
+      });
+      await link.trigger('click', { ctrlKey: true });
+      await flushPromises();
+      expect(prevented).toBe(false);
+    }
+    expect(ui.workOpen).toBe(true);
+    expect(row.find('[data-testid="work-detail"]').exists()).toBe(true);
+  });
 });

@@ -720,6 +720,12 @@ the `is not a layer of this stack` line. This amends
 `docs/stacked-compare.md` §5. A PR with no local branch has no compare
 button; its PR number still links to GitHub.
 
+The compare button and the PR number are real links, so a Ctrl, Cmd,
+Shift or middle click opens them in a new tab or window; the compare
+link is `/compare/<worktree>[?head=<branch>]`. A plain click on the
+compare link stays in the app, as above. Links are drawn in the accent
+colour; buttons that act in place (copy, track, the chevron) are not.
+
 Order: Work, Candidates and the older candidates by newest activity
 (§5.2), Done by close date; with a filter on, Done sits after Work. The page header shows the `gh` line
 (`PRs checked 6 minutes ago as JornC`, or the §4.2 notice), the scan line
@@ -737,8 +743,9 @@ filter, the two grouping toggles and a refresh button ("check now").
 - **Facts**: stage, base, stack, review (decision, reviewers asked, open
   threads), checks and conflicts, worktree, uncommitted / unpushed / ahead,
   a note, tracked.
-- **Buttons**: Open in Compare, **Copy for a session**, Open #N on GitHub,
-  Stop tracking, Dismiss (or Show again). A row with no compare button (a
+- **Links**, first and in the accent colour with an arrow: Open in
+  Compare (→), Open #N on GitHub (↗). **Buttons**, with a border:
+  **Copy for a session**, Stop tracking, Dismiss (or Show again). A row with no compare button (a
   PR with no local branch, so every review request) has the copy button on
   the row itself.
 - **Copy for a session** puts facts that find the change again on the

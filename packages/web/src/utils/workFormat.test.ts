@@ -5,6 +5,7 @@ import {
   activityText,
   checkedLine,
   closedLabel,
+  compareUrl,
   formatClock,
   formatDay,
   formatStamp,
@@ -335,6 +336,15 @@ describe('attention and the session brief', () => {
         'Local clone: /w/calc',
         'Worktree: /w/calc/worktrees/feature',
       ].join('\n')
+    );
+  });
+});
+
+describe('compareUrl', () => {
+  test('the worktree, and the picked layer when there is one', () => {
+    expect(compareUrl({ path: '/w/calc-pr', head: null })).toBe('/compare/w/calc-pr');
+    expect(compareUrl({ path: '/w/calc', head: 'feature/nginx' })).toBe(
+      '/compare/w/calc?head=feature/nginx'
     );
   });
 });
