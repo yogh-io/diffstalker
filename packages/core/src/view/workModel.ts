@@ -435,6 +435,8 @@ function finish(item: Draft, context: Context): WorkItem | null {
     activity: lastActivity?.at ?? null,
     fingerprint: fingerprintOf(item, facts),
     tracked: item.tracked,
+    // In no worktree, a branch is an item only as a stack layer.
+    featureBranch: item.kind === 'branch' && (item.worktree === null || isFresh(item.worktree)),
   };
 }
 
@@ -649,6 +651,7 @@ function prOnlyItem(pr: PrInfo, repos: readonly WorkRepoFacts[], context: Contex
     activity: lastActivity?.at ?? null,
     fingerprint: pr.updatedAt,
     tracked,
+    featureBranch: false,
   };
 }
 
@@ -670,6 +673,14 @@ function byActivity(a: WorkItem, b: WorkItem): number {
 /** Active at most CANDIDATE_RECENT_MS ago. Unknown activity is not recent. */
 function isRecent(activity: number | null, now: number): boolean {
   return activity !== null && now - activity <= CANDIDATE_RECENT_MS;
+}
+
+/**
+ * A candidate the page asks about: on a feature branch and not ignored.
+ * The leftovers of a finished PR (the one candidate with a PR) are not new work.
+ */
+function asks(item: WorkItem, marks: WorkMarks): boolean {
+  return item.featureBranch && item.pr === null && marks.ignored[item.key] === undefined;
 }
 
 /** A stack by its repo and its bottom branch, as the page groups it. */
@@ -716,7 +727,8 @@ function findStaleMarks(marks: WorkMarks, items: readonly WorkItem[], prs: PrSna
   const itemKeys = new Set(items.map((item) => item.key));
   const prsWhole = prListWhole(prs);
   const stale = new Set<string>();
-  for (const key of [...Object.keys(marks.tracked), ...Object.keys(marks.dismissed)]) {
+  const keys = [marks.tracked, marks.dismissed, marks.ignored].flatMap(Object.keys);
+  for (const key of keys) {
     if (itemKeys.has(key)) continue;
     if (prsWhole || !key.startsWith(PR_KEY_PREFIX)) stale.add(key);
   }
@@ -728,7 +740,8 @@ function findStaleMarks(marks: WorkMarks, items: readonly WorkItem[], prs: PrSna
  * sections. A branch whose PR closed before the Done window is finished
  * and gives no item, unless something happened on it since; only a whole
  * PR list may say so. A candidate with no activity in the last
- * CANDIDATE_RECENT_MS goes to `older`. `scanComplete` says every repo and
+ * CANDIDATE_RECENT_MS goes to `older`; a recent one on a feature branch
+ * that is not ignored goes to `ask`. `scanComplete` says every repo and
  * the PR query answered; without it no mark is called stale.
  */
 export function classifyWork(
@@ -768,6 +781,7 @@ export function classifyWork(
     .map((item) => ({ ...item, stack: stacks.get(item) ?? null }));
 
   const result: WorkClassification = {
+    ask: [],
     work: [],
     candidates: [],
     older: [],
@@ -778,10 +792,12 @@ export function classifyWork(
   const foldedBy = foldActivity(items);
   for (const item of items) {
     if (marks.dismissed[item.key]?.fingerprint === item.fingerprint) result.dismissed.push(item);
-    else if (item.section === 'candidates' && !isRecent(foldedBy(item), now)) {
-      result.older.push(item);
-    } else result[item.section].push(item);
+    else if (item.section !== 'candidates') result[item.section].push(item);
+    else if (!isRecent(foldedBy(item), now)) result.older.push(item);
+    else if (asks(item, marks)) result.ask.push(item);
+    else result.candidates.push(item);
   }
+  result.ask.sort(byActivity);
   result.work.sort(byActivity);
   result.candidates.sort(byActivity);
   result.older.sort(byActivity);

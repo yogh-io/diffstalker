@@ -58,6 +58,7 @@ function item(over: Partial<WorkItem> = {}): WorkItem {
     activity: null,
     fingerprint: '',
     tracked: false,
+    featureBranch: false,
     ...over,
   };
 }

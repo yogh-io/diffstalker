@@ -4,6 +4,7 @@
  * through subgrid), and under it, when opened, the fold-out with the
  * activity, the facts and the PR draft.
  *
+ * In the Track? section (`asking`) the row asks: Track or Ignore.
  * A click on the line opens or closes the fold-out. The PR number is a
  * link to GitHub and the compare button opens Compare: one click each.
  * Both are real links, so a Ctrl or middle click opens a new tab. Links
@@ -32,7 +33,12 @@ import {
 } from '../utils/workFormat';
 import type { WorkItem, WorkMarkAction } from '@diffstalker/core/types/work';
 
-const props = defineProps<{ item: WorkItem; now: number; dismissed?: boolean }>();
+const props = defineProps<{
+  item: WorkItem;
+  now: number;
+  dismissed?: boolean;
+  asking?: boolean;
+}>();
 
 const emit = defineEmits<{
   open: [item: WorkItem];
@@ -265,6 +271,15 @@ const nameTitle = computed(() => {
           @click.stop="emit('mark', item, 'track')"
         >
           Track
+        </button>
+        <button
+          v-if="asking"
+          class="action"
+          data-testid="work-ignore"
+          data-tip="Not work to track: leave it with the candidates and stop asking"
+          @click.stop="emit('mark', item, 'ignore')"
+        >
+          Ignore
         </button>
         <button
           v-if="dismissed"

@@ -108,10 +108,10 @@ function snapshot(prs: PrInfo[] = [], over: Partial<PrSnapshot> = {}): PrSnapsho
   };
 }
 
-const NO_MARKS: WorkMarks = { tracked: {}, dismissed: {} };
+const NO_MARKS: WorkMarks = { tracked: {}, dismissed: {}, ignored: {} };
 
 function marks(over: Partial<WorkMarks> = {}): WorkMarks {
-  return { tracked: {}, dismissed: {}, ...over };
+  return { tracked: {}, dismissed: {}, ignored: {}, ...over };
 }
 
 function keys(items: WorkItem[]): string[] {
@@ -180,7 +180,7 @@ describe('sections', () => {
       r.drafts = [draft('x', null, zone)];
       const result = classifyWork([r], snapshot(), NO_MARKS, NOW);
       expect(keys(result.work)).toEqual([branchKey(ROOT, 'x')]);
-      expect(result.candidates).toEqual([]);
+      expect(result.ask).toEqual([]);
       expect(only(result.work).facts.draft).toBe(false);
     }
   });
@@ -212,7 +212,7 @@ describe('sections', () => {
     ).toEqual([]);
 
     const ahead = classifyWork([withFeature({ aheadOfBase: 3 })], snapshot(), NO_MARKS, NOW);
-    expect(only(ahead.candidates).facts.ahead).toBe(3);
+    expect(only(ahead.ask).facts.ahead).toBe(3);
 
     const unpushed = classifyWork(
       [withFeature({ base: 'upstream/x' }, { remoteCopy: true, unpushed: 2 })],
@@ -223,12 +223,13 @@ describe('sections', () => {
     expect(only(unpushed.candidates).state).toBe('not-pushed');
 
     const fresh = classifyWork([withFeature()], snapshot(), NO_MARKS, NOW);
-    expect(only(fresh.candidates).state).toBe('empty');
+    expect(only(fresh.ask).state).toBe('empty');
   });
 
   test('a main worktree on its base, clean and not ahead, gives nothing', () => {
     const result = classifyWork([repo()], snapshot(), NO_MARKS, NOW);
     expect(result).toEqual({
+      ask: [],
       work: [],
       candidates: [],
       older: [],
@@ -246,7 +247,7 @@ describe('sections', () => {
       ],
       branches: [br('dev'), br('y')],
     });
-    expect(keys(classifyWork([noBase], snapshot(), NO_MARKS, NOW).candidates)).toEqual([
+    expect(keys(classifyWork([noBase], snapshot(), NO_MARKS, NOW).ask)).toEqual([
       branchKey(ROOT, 'y'),
     ]);
   });
@@ -337,6 +338,7 @@ describe('finished', () => {
       ...over,
     });
   const nothing = {
+    ask: [],
     work: [],
     candidates: [],
     older: [],
@@ -362,7 +364,7 @@ describe('finished', () => {
 
   test('a new commit since brings the branch back as a candidate, with no PR', () => {
     const r = withFeature({ aheadOfBase: 2 }, { tip: 'new-tip' });
-    const item = only(classifyWork([r], snapshot([merged(8)]), NO_MARKS, NOW).candidates);
+    const item = only(classifyWork([r], snapshot([merged(8)]), NO_MARKS, NOW).ask);
     expect(item.pr).toBeNull();
     expect(item.state).toBe('not-pushed');
   });
@@ -388,14 +390,14 @@ describe('finished', () => {
 
   test('a new commit and uncommitted changes: a candidate with no PR', () => {
     const r = withFeature({ uncommitted: 2 }, { tip: 'new-tip' });
-    const item = only(classifyWork([r], snapshot([merged(30)]), NO_MARKS, NOW).candidates);
+    const item = only(classifyWork([r], snapshot([merged(30)]), NO_MARKS, NOW).ask);
     expect(item.pr).toBeNull();
     expect(item.state).toBe('uncommitted');
   });
 
   test('a worktree whose status failed is not called finished', () => {
     const r = withFeature({ uncommitted: null });
-    expect(only(classifyWork([r], snapshot([merged(8)]), NO_MARKS, NOW).candidates).pr).toBeNull();
+    expect(only(classifyWork([r], snapshot([merged(8)]), NO_MARKS, NOW).ask).pr).toBeNull();
   });
 
   test('a draft and no worktree: no item, also when the branch is gone', () => {
@@ -436,7 +438,7 @@ describe('finished', () => {
     ];
     for (const over of partial) {
       const result = classifyWork([withFeature()], snapshot([merged(8)], over), NO_MARKS, NOW);
-      expect(only(result.candidates).pr).toBeNull();
+      expect(only(result.ask).pr).toBeNull();
     }
   });
 });
@@ -536,7 +538,7 @@ describe('one item per branch', () => {
       adoptedUnedited: true,
       bodyDiffers: true,
     });
-    expect(result.candidates).toEqual([]);
+    expect(result.ask).toEqual([]);
   });
 
   test('bodyDiffers is false when the PR top zone matches the draft', () => {
@@ -562,7 +564,7 @@ describe('one item per branch', () => {
   test('repos are deduped by root, the first wins', () => {
     const first = withFeature({ uncommitted: 1 });
     const second = { ...withFeature({ uncommitted: 9 }), path: '/w/calc-x' };
-    const item = only(classifyWork([first, second], snapshot(), NO_MARKS, NOW).candidates);
+    const item = only(classifyWork([first, second], snapshot(), NO_MARKS, NOW).ask);
     expect(item.facts.uncommitted).toBe(1);
   });
 });
@@ -571,14 +573,14 @@ describe('states', () => {
   test('pushed, no PR', () => {
     const item = only(
       classifyWork([withFeature({}, { remoteCopy: true, unpushed: 0 })], snapshot(), NO_MARKS, NOW)
-        .candidates
+        .ask
     );
     expect(item.state).toBe('pushed-no-pr');
   });
 
   test('not pushed: no remote copy and ahead', () => {
     const item = only(
-      classifyWork([withFeature({ aheadOfBase: 2 })], snapshot(), NO_MARKS, NOW).candidates
+      classifyWork([withFeature({ aheadOfBase: 2 })], snapshot(), NO_MARKS, NOW).ask
     );
     expect(item.state).toBe('not-pushed');
   });
@@ -645,7 +647,7 @@ describe('opening', () => {
 describe('dismiss', () => {
   test('the fingerprint says dirty or clean, not how many', () => {
     const at = (uncommitted: number) =>
-      only(classifyWork([withFeature({ uncommitted })], snapshot(), NO_MARKS, NOW).candidates);
+      only(classifyWork([withFeature({ uncommitted })], snapshot(), NO_MARKS, NOW).ask);
     const dirty = at(1);
     expect(dirty.fingerprint).toBe('x-tip|1|0');
     const dismissed = marks({
@@ -653,28 +655,28 @@ describe('dismiss', () => {
     });
     const more = classifyWork([withFeature({ uncommitted: 15274 })], snapshot(), dismissed, NOW);
     expect(keys(more.dismissed)).toEqual([dirty.key]);
-    expect(more.candidates).toEqual([]);
+    expect(more.ask).toEqual([]);
     // Clean again is a change: the item comes back.
     expect(at(0).fingerprint).toBe('x-tip|0|0');
     const clean = classifyWork([withFeature()], snapshot(), dismissed, NOW);
-    expect(keys(clean.candidates)).toEqual([dirty.key]);
+    expect(keys(clean.ask)).toEqual([dirty.key]);
   });
 
   test('a dismiss with the same fingerprint hides the item; a new tip brings it back', () => {
     const r = withFeature({ uncommitted: 1 });
-    const first = only(classifyWork([r], snapshot(), NO_MARKS, NOW).candidates);
+    const first = only(classifyWork([r], snapshot(), NO_MARKS, NOW).ask);
     expect(first.fingerprint).toBe('x-tip|1|0');
     const dismissed = marks({
       dismissed: { [first.key]: { fingerprint: first.fingerprint, at: 1 } },
     });
 
     const hidden = classifyWork([r], snapshot(), dismissed, NOW);
-    expect(hidden.candidates).toEqual([]);
+    expect(hidden.ask).toEqual([]);
     expect(keys(hidden.dismissed)).toEqual([first.key]);
 
     const moved = withFeature({ uncommitted: 1 }, { tip: 'new-tip' });
     const back = classifyWork([moved], snapshot(), dismissed, NOW);
-    expect(keys(back.candidates)).toEqual([first.key]);
+    expect(keys(back.ask)).toEqual([first.key]);
     expect(back.dismissed).toEqual([]);
   });
 
@@ -706,7 +708,7 @@ describe('order', () => {
       branches: ['main', 'a', 'b', 'c', 'd', 'e', 'f'].map((name) => br(name)),
     });
     const result = classifyWork([r], snapshot(), NO_MARKS, NOW);
-    expect(result.candidates.map((i) => i.branch)).toEqual(['b', 'c', 'a']);
+    expect(result.ask.map((i) => i.branch)).toEqual(['b', 'c', 'a']);
     expect(result.older.map((i) => i.branch)).toEqual(['f', 'd', 'e']);
   });
 
@@ -716,7 +718,7 @@ describe('order', () => {
       changedAt: NOW - 60_000,
       uncommitted: 1,
     });
-    const item = only(classifyWork([r], snapshot(), NO_MARKS, NOW).candidates);
+    const item = only(classifyWork([r], snapshot(), NO_MARKS, NOW).ask);
     expect(item.activity).toBe(NOW - 60_000);
   });
 
@@ -831,9 +833,9 @@ describe('stage', () => {
 
   test('a branch with no PR: pushed or local', () => {
     const pushed = withFeature({}, { remoteCopy: true, unpushed: 0 });
-    expect(only(classifyWork([pushed], snapshot(), NO_MARKS, NOW).candidates).stage).toBe('pushed');
+    expect(only(classifyWork([pushed], snapshot(), NO_MARKS, NOW).ask).stage).toBe('pushed');
     const local = withFeature({ uncommitted: 2 }, { remoteCopy: false, unpushed: null });
-    expect(only(classifyWork([local], snapshot(), NO_MARKS, NOW).candidates).stage).toBe('local');
+    expect(only(classifyWork([local], snapshot(), NO_MARKS, NOW).ask).stage).toBe('local');
   });
 });
 
@@ -900,10 +902,10 @@ describe('stacks', () => {
 
   test("a worktree's stack is numbered from the bottom, and its lower layers are candidates", () => {
     const result = classifyWork([localStack()], snapshot(), NO_MARKS, NOW);
-    expect(keys(result.candidates).sort()).toEqual(
+    expect(keys(result.ask).sort()).toEqual(
       [branchKey(ROOT, 's1'), branchKey(ROOT, 's2'), branchKey(ROOT, 's3')].sort()
     );
-    const stacks = stackOf(result.candidates);
+    const stacks = stackOf(result.ask);
     expect(stacks.get('s1')).toEqual({ position: 1, size: 3, root: 's1' });
     expect(stacks.get('s2')).toEqual({ position: 2, size: 3, root: 's1' });
     expect(stacks.get('s3')).toEqual({ position: 3, size: 3, root: 's1' });
@@ -911,7 +913,7 @@ describe('stacks', () => {
 
   test('a lower layer opens in the stack worktree, and its activity is its last commit', () => {
     const result = classifyWork([localStack()], snapshot(), NO_MARKS, NOW);
-    const s1 = result.candidates.find((item) => item.branch === 's1')!;
+    const s1 = result.ask.find((item) => item.branch === 's1')!;
     expect(s1.open).toEqual({ path: '/w/calc-s', head: 's1' });
     expect(s1.state).toBe('not-pushed');
     expect(s1.lastActivity).toMatchObject({ at: NOW - 3 * DAY, kind: 'git' });
@@ -919,7 +921,7 @@ describe('stacks', () => {
 
   test('a branch on no stack and in no worktree stays hidden', () => {
     const result = classifyWork([localStack()], snapshot(), NO_MARKS, NOW);
-    const all = [...result.work, ...result.candidates, ...result.older];
+    const all = [...result.work, ...result.ask, ...result.candidates, ...result.older];
     expect(all.map((item) => item.branch)).not.toContain('backup');
   });
 
@@ -936,7 +938,13 @@ describe('stacks', () => {
     });
     const prs = [layer(1, 'j', 'main', { state: 'merged', mergedAt: closedAt, closedAt })];
     const result = classifyWork([r], snapshot(prs), NO_MARKS, NOW);
-    const all = [...result.work, ...result.candidates, ...result.older, ...result.done];
+    const all = [
+      ...result.work,
+      ...result.ask,
+      ...result.candidates,
+      ...result.older,
+      ...result.done,
+    ];
     expect(all).toEqual([]);
   });
 
@@ -976,7 +984,7 @@ describe('stacks', () => {
     });
     const result = classifyWork([r], snapshot([layer(7, 'cp', 'release')]), NO_MARKS, NOW);
     expect(only(result.work).stack).toBeNull();
-    expect([...result.candidates, ...result.older]).toEqual([]);
+    expect([...result.ask, ...result.candidates, ...result.older]).toEqual([]);
   });
 
   test("one active layer keeps the whole stack's candidates out of the fold", () => {
@@ -990,7 +998,7 @@ describe('stacks', () => {
     });
     const result = classifyWork([old], snapshot(), NO_MARKS, NOW);
     expect(result.older).toEqual([]);
-    expect(result.candidates.map((item) => item.branch).sort()).toEqual(['s1', 's2', 's3']);
+    expect(result.ask.map((item) => item.branch).sort()).toEqual(['s1', 's2', 's3']);
   });
 
   test('PR layers and a local layer above them are one stack', () => {
@@ -1004,7 +1012,7 @@ describe('stacks', () => {
     });
     const prs = [layer(1, 's1', 'main'), layer(2, 's2', 's1')];
     const result = classifyWork([r], snapshot(prs), NO_MARKS, NOW);
-    const stacks = stackOf([...result.work, ...result.candidates]);
+    const stacks = stackOf([...result.work, ...result.ask, ...result.candidates]);
     expect(stacks.get('s1')).toEqual({ position: 1, size: 3, root: 's1' });
     expect(stacks.get('s2')).toEqual({ position: 2, size: 3, root: 's1' });
     expect(stacks.get('s3')).toEqual({ position: 3, size: 3, root: 's1' });
@@ -1015,7 +1023,7 @@ describe('stacks', () => {
     const prs = [layer(1, 's1', 'main', { state: 'merged', mergedAt, closedAt: mergedAt })];
     const result = classifyWork([localStack()], snapshot(prs), NO_MARKS, NOW);
     expect(only(result.done).stack).toBeNull();
-    const stacks = stackOf(result.candidates);
+    const stacks = stackOf(result.ask);
     expect(stacks.get('s2')).toEqual({ position: 1, size: 2, root: 's2' });
     expect(stacks.get('s3')).toEqual({ position: 2, size: 2, root: 's2' });
   });
@@ -1031,7 +1039,7 @@ describe('stacks', () => {
     });
     const prs = [layer(9, 'other', 'main'), layer(2, 's2', 'other')];
     const result = classifyWork([r], snapshot(prs), NO_MARKS, NOW);
-    const stacks = stackOf([...result.work, ...result.candidates, ...result.older]);
+    const stacks = stackOf([...result.work, ...result.ask, ...result.candidates, ...result.older]);
     expect(stacks.get('other')).toEqual({ position: 1, size: 3, root: 'other' });
     expect(stacks.get('s2')).toEqual({ position: 2, size: 3, root: 'other' });
     expect(stacks.get('s3')).toEqual({ position: 3, size: 3, root: 'other' });
@@ -1048,7 +1056,7 @@ describe('stacks', () => {
     const s1 = result.work.find((item) => item.branch === 's1')!;
     expect(s1.kind).toBe('pr');
     expect(s1.stack).toEqual({ position: 1, size: 2, root: 's1' });
-    expect(only(result.candidates).stack).toEqual({ position: 2, size: 2, root: 's1' });
+    expect(only(result.ask).stack).toEqual({ position: 2, size: 2, root: 's1' });
   });
 
   test("a review request never takes a layer's branch name", () => {
@@ -1059,7 +1067,7 @@ describe('stacks', () => {
     const asked = layer(5, 's1', 'main', { author: 'someone', reviewRequested: true });
     const result = classifyWork([r], snapshot([asked]), NO_MARKS, NOW);
     expect(result.work.find((item) => item.pr === asked)?.stack).toBeNull();
-    expect(only(result.candidates).stack).toBeNull();
+    expect(only(result.ask).stack).toBeNull();
   });
 });
 
@@ -1069,15 +1077,15 @@ describe('the recency fold', () => {
 
   test('exactly 14 days is recent; a millisecond more folds away', () => {
     expect(CANDIDATE_RECENT_MS).toBe(14 * DAY);
-    expect(candidateAt(NOW - CANDIDATE_RECENT_MS).candidates).toHaveLength(1);
+    expect(candidateAt(NOW - CANDIDATE_RECENT_MS).ask).toHaveLength(1);
     const folded = candidateAt(NOW - CANDIDATE_RECENT_MS - 1);
-    expect(folded.candidates).toEqual([]);
+    expect(folded.ask).toEqual([]);
     expect(only(folded.older).section).toBe('candidates');
   });
 
   test('unknown activity folds away', () => {
     const result = candidateAt(null);
-    expect(result.candidates).toEqual([]);
+    expect(result.ask).toEqual([]);
     expect(result.older).toHaveLength(1);
   });
 
@@ -1105,26 +1113,100 @@ describe('the recency fold', () => {
   });
 });
 
+describe('ask', () => {
+  const recent = { lastActivity: NOW - DAY };
+
+  test('a recent candidate on a feature branch is asked about; one on the base branch is not', () => {
+    const r = repo({
+      worktrees: [
+        wt(ROOT, 'main', { isMain: true, uncommitted: 2 }),
+        wt('/w/calc-x', 'x', { ...recent, uncommitted: 1 }),
+      ],
+      branches: [br('main', { remoteCopy: true, unpushed: 3 }), br('x')],
+    });
+    const result = classifyWork([r], snapshot(), NO_MARKS, NOW);
+    expect(keys(result.ask)).toEqual([branchKey(ROOT, 'x')]);
+    expect(only(result.ask).featureBranch).toBe(true);
+    expect(keys(result.candidates)).toEqual([branchKey(ROOT, 'main')]);
+    expect(only(result.candidates).featureBranch).toBe(false);
+  });
+
+  test('a main worktree with no base is not asked about', () => {
+    const r = repo({
+      worktrees: [wt(ROOT, 'main', { isMain: true, base: null, uncommitted: 2 })],
+      branches: [br('main')],
+    });
+    const result = classifyWork([r], snapshot(), NO_MARKS, NOW);
+    expect(result.ask).toEqual([]);
+    expect(keys(result.candidates)).toEqual([branchKey(ROOT, 'main')]);
+  });
+
+  test('ignored stays a candidate; tracked is work', () => {
+    const key = branchKey(ROOT, 'x');
+    const r = withFeature({ ...recent, uncommitted: 1 });
+    const ignored = classifyWork([r], snapshot(), marks({ ignored: { [key]: { at: 1 } } }), NOW);
+    expect(ignored.ask).toEqual([]);
+    expect(keys(ignored.candidates)).toEqual([key]);
+    const tracked = classifyWork(
+      [r],
+      snapshot(),
+      marks({ tracked: { [key]: { at: 1 } }, ignored: { [key]: { at: 1 } } }),
+      NOW
+    );
+    expect(tracked.ask).toEqual([]);
+    expect(keys(tracked.work)).toEqual([key]);
+  });
+
+  test('an old one folds away and is not asked about', () => {
+    const result = classifyWork(
+      [withFeature({ lastActivity: NOW - 30 * DAY, uncommitted: 1 })],
+      snapshot(),
+      NO_MARKS,
+      NOW
+    );
+    expect(result.ask).toEqual([]);
+    expect(only(result.older).featureBranch).toBe(true);
+  });
+
+  test('a detached worktree and the leftovers of a finished PR are not asked about', () => {
+    const detached = repo({
+      worktrees: [wt(ROOT, 'main', { isMain: true }), wt('/w/calc-d', null, { uncommitted: 1 })],
+    });
+    expect(classifyWork([detached], snapshot(), NO_MARKS, NOW).ask).toEqual([]);
+    const leftovers = withFeature({ ...recent, uncommitted: 2 });
+    const merged = pr(7, 'x', {
+      state: 'merged',
+      mergedAt: new Date(NOW - 30 * DAY).toISOString(),
+      headRefOid: 'x-tip',
+    });
+    const result = classifyWork([leftovers], snapshot([merged]), NO_MARKS, NOW);
+    expect(result.ask).toEqual([]);
+    expect(only(result.candidates).state).toBe('merged');
+  });
+});
+
 describe('staleMarks', () => {
   const gone = branchKey('/w/removed', 'x');
   const trackedHere = branchKey(ROOT, 'vanished');
   const dismissedNoItem = branchKey(ROOT, 'main');
+  const ignoredNoItem = branchKey(ROOT, 'merged-long-ago');
   const all = marks({
     tracked: { [gone]: { at: 1 }, [trackedHere]: { at: 1 }, '/w/old-detached': { at: 1 } },
     dismissed: {
       [dismissedNoItem]: { fingerprint: 'f', at: 1 },
       'pr:aerius/calculator#5': { fingerprint: 'f', at: 1 },
     },
+    ignored: { [ignoredNoItem]: { at: 1 } },
   });
 
   test('empty unless the scan is complete', () => {
     expect(classifyWork([repo()], snapshot(), all, NOW).staleMarks).toEqual([]);
   });
 
-  test('a repo not scanned, a dismiss with no item, a detached key with no item, a PR key with no item', () => {
+  test('a repo not scanned, a dismiss or ignore with no item, a detached key with no item, a PR key with no item', () => {
     const result = classifyWork([repo()], snapshot(), all, NOW, true);
     expect(result.staleMarks).toEqual(
-      [gone, dismissedNoItem, '/w/old-detached', 'pr:aerius/calculator#5'].sort()
+      [gone, dismissedNoItem, ignoredNoItem, '/w/old-detached', 'pr:aerius/calculator#5'].sort()
     );
     // The tracked branch in a scanned repo is an item, never stale.
     expect(result.work.find((item) => item.key === trackedHere)?.state).toBe('branch-gone');
@@ -1188,7 +1270,7 @@ describe('review requests', () => {
     const r = withFeature();
     const named = theirs({ headRefName: 'x' });
     const result = classifyWork([r], snapshot([named]), NO_MARKS, NOW);
-    const all = [...result.work, ...result.candidates, ...result.older];
+    const all = [...result.work, ...result.ask, ...result.candidates, ...result.older];
     const local = all.find((item) => item.kind === 'branch' && item.branch === 'x');
     expect(local?.pr ?? null).toBeNull();
     expect(all.some((item) => item.kind === 'pr' && item.pr?.number === 752)).toBe(true);

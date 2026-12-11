@@ -975,7 +975,12 @@ change it makes on GitHub.
   minute, PRs older than five minutes) and when **Refresh** is pressed,
   never on a timer, and fills in as repos answer (`scanned 12 of 40
   repos`). The header says how old each part is (`Repos scanned 2 minutes
-  ago`, `PRs checked 6 minutes ago as JornC`, the time on hover). Three sections: **Work** (open PRs by the
+  ago`, `PRs checked 6 minutes ago as JornC`, the time on hover). Four sections. **Track?** comes first and asks about
+  recent candidates on a feature branch (a worktree on a branch that is not
+  its base branch, or a stack layer): **Track** moves one to Work,
+  **Ignore** leaves it with the candidates and stops the asking. Work on the
+  base branch (a personal project committed on `main`), a detached worktree
+  and the leftovers of a finished PR are never asked about. Then **Work** (open PRs by the
   author, open PRs the author is asked to review, branches with a PR draft
   — the author's words, an agent's suggestion or the AI zone — and tracked
   items), **Candidates**
@@ -1037,7 +1042,8 @@ change it makes on GitHub.
   a new tab. Links are in the accent colour (in the fold-out with an arrow,
   → for Compare and ↗ for GitHub); buttons that act in place have a border
   or stay grey. **Track** moves
-  a candidate to Work, **Stop tracking** undoes that, and **Dismiss** hides
+  a candidate to Work, **Stop tracking** undoes that (and counts as Ignore,
+  so the page does not ask again), and **Dismiss** hides
   any item until something about it changes (a new commit, uncommitted
   changes appearing or going away, a draft edit, a PR update); dismissed
   items sit behind an `N dismissed` disclosure with **Show**. Marks are the only state the page keeps (`work.json` in the

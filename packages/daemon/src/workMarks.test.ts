@@ -20,10 +20,22 @@ afterEach(() => {
 const KEY = '/repos/calculator\nfeature';
 
 describe('WorkMarksStore.apply', () => {
-  test('track, then drop', () => {
+  test('track, then drop, which also ignores', () => {
     const store = new WorkMarksStore(file);
     expect(store.apply({ key: KEY, action: 'track' }, 100).tracked).toEqual({ [KEY]: { at: 100 } });
-    expect(store.apply({ key: KEY, action: 'drop' }, 200).tracked).toEqual({});
+    const marks = store.apply({ key: KEY, action: 'drop' }, 200);
+    expect(marks.tracked).toEqual({});
+    expect(marks.ignored).toEqual({ [KEY]: { at: 200 } });
+  });
+
+  test('ignore, then track: both marks stay', () => {
+    const store = new WorkMarksStore(file);
+    expect(store.apply({ key: KEY, action: 'ignore' }, 100).ignored).toEqual({
+      [KEY]: { at: 100 },
+    });
+    const marks = store.apply({ key: KEY, action: 'track' }, 200);
+    expect(marks.tracked).toEqual({ [KEY]: { at: 200 } });
+    expect(marks.ignored).toEqual({ [KEY]: { at: 100 } });
   });
 
   test('dismiss, then undismiss', () => {
@@ -33,13 +45,14 @@ describe('WorkMarksStore.apply', () => {
     expect(store.apply({ key: KEY, action: 'undismiss' }, 200).dismissed).toEqual({});
   });
 
-  test('prune drops keys from both kinds before the action', () => {
+  test('prune drops keys from every kind before the action', () => {
     const store = new WorkMarksStore(file);
     store.apply({ key: 'a', action: 'track' }, 1);
     store.apply({ key: 'b', action: 'dismiss', fingerprint: 'x' }, 2);
     store.apply({ key: 'c', action: 'track' }, 3);
-    const marks = store.apply({ key: 'a', action: 'track', prune: ['a', 'b'] }, 4);
-    expect(marks).toEqual({ tracked: { a: { at: 4 }, c: { at: 3 } }, dismissed: {} });
+    store.apply({ key: 'd', action: 'ignore' }, 4);
+    const marks = store.apply({ key: 'a', action: 'track', prune: ['a', 'b', 'd'] }, 5);
+    expect(marks).toEqual({ tracked: { a: { at: 5 }, c: { at: 3 } }, dismissed: {}, ignored: {} });
   });
 
   test('persists across two stores on one file', () => {
@@ -79,7 +92,7 @@ describe('WorkMarksStore.apply', () => {
     } finally {
       stderr.mockRestore();
     }
-    expect(store.marks).toEqual({ tracked: {}, dismissed: {} });
+    expect(store.marks).toEqual({ tracked: {}, dismissed: {}, ignored: {} });
   });
 
   test("two daemons on one file keep each other's marks", () => {
@@ -92,6 +105,7 @@ describe('WorkMarksStore.apply', () => {
     expect(marks).toEqual({
       tracked: { tracked: { at: 1 } },
       dismissed: { hidden: { fingerprint: 'f', at: 2 } },
+      ignored: {},
     });
     expect(released.load()).toEqual(marks);
   });
@@ -107,14 +121,14 @@ describe('WorkMarksStore.load', () => {
   });
 
   test('a missing file is no marks, quietly', () => {
-    expect(new WorkMarksStore(file).load()).toEqual({ tracked: {}, dismissed: {} });
+    expect(new WorkMarksStore(file).load()).toEqual({ tracked: {}, dismissed: {}, ignored: {} });
     expect(stderr).not.toHaveBeenCalled();
   });
 
   test('a file that is not JSON starts empty and logs', () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, '{ not json');
-    expect(new WorkMarksStore(file).load()).toEqual({ tracked: {}, dismissed: {} });
+    expect(new WorkMarksStore(file).load()).toEqual({ tracked: {}, dismissed: {}, ignored: {} });
     expect(stderr).toHaveBeenCalled();
   });
 
@@ -129,19 +143,33 @@ describe('WorkMarksStore.load', () => {
           noPrint: { at: 2 },
           long: { fingerprint: 'x'.repeat(513), at: 2 },
         },
+        ignored: { good: { at: 3 }, badTime: { at: null } },
         extra: true,
       })
     );
     expect(new WorkMarksStore(file).load()).toEqual({
       tracked: { good: { at: 1 } },
       dismissed: { good: { fingerprint: 'f', at: 2 } },
+      ignored: { good: { at: 3 } },
+    });
+  });
+
+  test('a file from before ignore existed reads as no ignore marks', () => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ tracked: { a: { at: 1 } }, dismissed: {} }));
+    expect(new WorkMarksStore(file).load()).toEqual({
+      tracked: { a: { at: 1 } },
+      dismissed: {},
+      ignored: {},
     });
   });
 });
 
 describe('parseMarkRequest', () => {
   test('accepts each action', () => {
-    expect(parseMarkRequest({ key: KEY, action: 'track' })).toEqual({ key: KEY, action: 'track' });
+    for (const action of ['track', 'drop', 'undismiss', 'ignore'] as const) {
+      expect(parseMarkRequest({ key: KEY, action })).toEqual({ key: KEY, action });
+    }
     expect(
       parseMarkRequest({ key: KEY, action: 'dismiss', fingerprint: 'f', prune: ['x'] })
     ).toEqual({

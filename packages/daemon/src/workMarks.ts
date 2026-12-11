@@ -1,7 +1,8 @@
 /**
  * The Work page's marks: the only state that page keeps
  * (docs/work-page.md §5.3). Track moves an item to Work, dismiss hides it
- * while its fingerprint holds. Owned by the daemon so every tab agrees.
+ * while its fingerprint holds, ignore stops the page asking about it.
+ * Owned by the daemon so every tab agrees.
  *
  * Stored at `$XDG_STATE_HOME/diffstalker/work.json`, written atomically
  * like daemon.json. Every daemon of the user shares it (the dev daemon
@@ -27,10 +28,18 @@ const ACTIONS: readonly string[] = [
   'dismiss',
   'drop',
   'undismiss',
+  'ignore',
 ] satisfies WorkMarkAction[];
 
 type Tracked = Map<string, { at: number }>;
 type Dismissed = Map<string, { fingerprint: string; at: number }>;
+type Ignored = Map<string, { at: number }>;
+
+interface Kinds {
+  tracked: Tracked;
+  dismissed: Dismissed;
+  ignored: Ignored;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -65,7 +74,7 @@ export function parseMarkRequest(body: unknown): WorkMarkRequest {
     );
   }
   if (typeof action !== 'string' || !ACTIONS.includes(action)) {
-    throw new HttpError(400, 'Invalid "action" (track, dismiss, drop or undismiss)');
+    throw new HttpError(400, 'Invalid "action" (track, dismiss, drop, undismiss or ignore)');
   }
   if (fingerprint !== undefined && !isFingerprint(fingerprint)) {
     throw new HttpError(
@@ -103,16 +112,21 @@ function wellShaped<T>(
   return kept;
 }
 
+function readAt(value: Record<string, unknown>): { at: number } | null {
+  return isTime(value.at) ? { at: value.at } : null;
+}
+
 /** Believe only well-shaped entries. */
-function sanitize(raw: unknown): { tracked: Tracked; dismissed: Dismissed } {
+function sanitize(raw: unknown): Kinds {
   const file = isRecord(raw) ? raw : {};
   return {
-    tracked: wellShaped(file.tracked, (value) => (isTime(value.at) ? { at: value.at } : null)),
+    tracked: wellShaped(file.tracked, readAt),
     dismissed: wellShaped(file.dismissed, (value) =>
       isFingerprint(value.fingerprint) && isTime(value.at)
         ? { fingerprint: value.fingerprint, at: value.at }
         : null
     ),
+    ignored: wellShaped(file.ignored, readAt),
   };
 }
 
@@ -135,20 +149,23 @@ function readMarksFile(file: string): unknown {
   }
 }
 
-function toMarks(tracked: Tracked, dismissed: Dismissed): WorkMarks {
+function toMarks({ tracked, dismissed, ignored }: Kinds): WorkMarks {
   // fromEntries makes own properties, so a key like `__proto__` stays a key.
-  return { tracked: Object.fromEntries(tracked), dismissed: Object.fromEntries(dismissed) };
+  return {
+    tracked: Object.fromEntries(tracked),
+    dismissed: Object.fromEntries(dismissed),
+    ignored: Object.fromEntries(ignored),
+  };
 }
 
 export class WorkMarksStore {
-  private tracked: Tracked = new Map();
-  private dismissed: Dismissed = new Map();
+  private kinds: Kinds = { tracked: new Map(), dismissed: new Map(), ignored: new Map() };
 
   /** `file` null means memory only. */
   constructor(private readonly file: string | null) {}
 
   get marks(): WorkMarks {
-    return toMarks(this.tracked, this.dismissed);
+    return toMarks(this.kinds);
   }
 
   /**
@@ -157,7 +174,7 @@ export class WorkMarksStore {
    */
   load(): WorkMarks {
     if (this.file === null) return this.marks;
-    ({ tracked: this.tracked, dismissed: this.dismissed } = sanitize(readMarksFile(this.file)));
+    this.kinds = sanitize(readMarksFile(this.file));
     return this.marks;
   }
 
@@ -165,18 +182,25 @@ export class WorkMarksStore {
   apply(request: WorkMarkRequest, now: number): WorkMarks {
     // Re-read: another daemon may have written since, and its marks must stay.
     this.load();
-    const tracked: Tracked = new Map(this.tracked);
-    const dismissed: Dismissed = new Map(this.dismissed);
+    const next: Kinds = {
+      tracked: new Map(this.kinds.tracked),
+      dismissed: new Map(this.kinds.dismissed),
+      ignored: new Map(this.kinds.ignored),
+    };
+    const { tracked, dismissed, ignored } = next;
     for (const key of request.prune ?? []) {
       tracked.delete(key);
       dismissed.delete(key);
+      ignored.delete(key);
     }
     switch (request.action) {
       case 'track':
         tracked.set(request.key, { at: now });
         break;
       case 'drop':
+        // Stopping to track answers "track this?" with no: the page does not ask again.
         tracked.delete(request.key);
+        ignored.set(request.key, { at: now });
         break;
       case 'dismiss':
         dismissed.set(request.key, { fingerprint: request.fingerprint ?? '', at: now });
@@ -184,13 +208,15 @@ export class WorkMarksStore {
       case 'undismiss':
         dismissed.delete(request.key);
         break;
+      case 'ignore':
+        ignored.set(request.key, { at: now });
+        break;
     }
-    if (tracked.size > MAX_MARKS || dismissed.size > MAX_MARKS) {
+    if ([tracked, dismissed, ignored].some((kind) => kind.size > MAX_MARKS)) {
       throw new HttpError(400, `Too many marks (at most ${MAX_MARKS} of each kind)`);
     }
-    this.persist(toMarks(tracked, dismissed));
-    this.tracked = tracked;
-    this.dismissed = dismissed;
+    this.persist(toMarks(next));
+    this.kinds = next;
     return this.marks;
   }
 

@@ -314,9 +314,12 @@ export const CANDIDATE_RECENT_MS = CANDIDATE_RECENT_DAYS * 24 * 60 * 60 * 1000;
 export interface WorkMarks {
   tracked: Record<string, { at: number }>;
   dismissed: Record<string, { fingerprint: string; at: number }>;
+  /** Answered no to "track this?": the page stops asking and leaves it with the candidates. */
+  ignored: Record<string, { at: number }>;
 }
 
-export type WorkMarkAction = 'track' | 'dismiss' | 'drop' | 'undismiss';
+/** `drop` also ignores: stopping to track answers the question with no. */
+export type WorkMarkAction = 'track' | 'dismiss' | 'drop' | 'undismiss' | 'ignore';
 
 /** Body of `PUT /work/marks`. The answer is the new `WorkMarks`. */
 export interface WorkMarkRequest {
@@ -457,12 +460,16 @@ export interface WorkItem {
   /** What a dismiss mark is compared against. */
   fingerprint: string;
   tracked: boolean;
+  /** A branch other than its worktree's base, or a stack layer: work the page may ask about. */
+  featureBranch: boolean;
 }
 
 /** What `classifyWork` returns. Each list is in display order. */
 export interface WorkClassification {
+  /** Recent candidates on a feature branch, neither tracked nor ignored: the page asks about them. */
+  ask: WorkItem[];
   work: WorkItem[];
-  /** Candidates active in the last CANDIDATE_RECENT_DAYS. */
+  /** The other candidates active in the last CANDIDATE_RECENT_DAYS. */
   candidates: WorkItem[];
   /** The other candidates: older or unknown activity. Shown folded. */
   older: WorkItem[];

@@ -161,7 +161,7 @@ beforeEach(() => {
   localStorage.clear();
   setActivePinia(createPinia());
   prsAnswer = snapshot();
-  marks = { tracked: {}, dismissed: {} };
+  marks = { tracked: {}, dismissed: {}, ignored: {} };
   discoveryAnswer = null;
   fake = makeFakeFetch((call) => {
     if (call.url === '/discovered') {
@@ -231,12 +231,12 @@ async function expand(row: ReturnType<typeof rowsOf>[number]): Promise<void> {
 }
 
 describe('sections', () => {
-  test('work, candidates and done, each row with its stage and facts', async () => {
+  test('track?, work and done, each row with its stage and facts', async () => {
     const wrapper = await mountPage();
     expect(branchesOf(wrapper, 'work')).toEqual(['with-pr', 'nowhere-local']);
     expect(rowsOf(wrapper, 'work')[0].find('[data-testid="work-stage"]').text()).toBe('in review');
 
-    const candidate = rowsOf(wrapper, 'candidates');
+    const candidate = rowsOf(wrapper, 'ask');
     expect(candidate).toHaveLength(1);
     expect(candidate[0].find('.name').attributes('data-tip')).toContain('/w/calc-nginx');
     expect(candidate[0].find('[data-testid="work-stage"]').text()).toBe('local only');
@@ -276,6 +276,7 @@ describe('sections', () => {
   });
 
   test('older candidates sit folded right after Candidates', async () => {
+    marks = { ...marks, ignored: { [`${ROOT}\nnginx`]: { at: 1 } } };
     const wrapper = await mountPage();
     expect(sectionOrder(wrapper)).toEqual([
       'work-section-work',
@@ -294,9 +295,9 @@ describe('sections', () => {
     const wrapper = await mountPage();
     await wrapper.find('[data-testid="work-within-two-weeks"]').trigger('click');
     expect(sectionOrder(wrapper)).toEqual([
+      'work-section-ask',
       'work-section-work',
       'work-section-done',
-      'work-section-candidates',
     ]);
   });
 
@@ -323,6 +324,7 @@ describe('sections', () => {
   });
 
   test('folding Candidates takes the older candidates with it', async () => {
+    marks = { ...marks, ignored: { [`${ROOT}\nnginx`]: { at: 1 } } };
     const wrapper = await mountPage();
     await setOpen(wrapper, 'candidates', false);
     expect(wrapper.find('[data-testid="work-section-older"]').exists()).toBe(false);
@@ -522,7 +524,7 @@ describe('the time filter', () => {
     expect(wrapper.find('[data-testid="work-within-month"]').text()).toBe('Last month 3');
     await wrapper.find('[data-testid="work-within-day"]').trigger('click');
     expect(branchesOf(wrapper, 'work')).toEqual(['with-pr']);
-    expect(branchesOf(wrapper, 'candidates')).toEqual(['nginx']);
+    expect(branchesOf(wrapper, 'ask')).toEqual(['nginx']);
     expect(branchesOf(wrapper, 'done')).toEqual(['old']);
     expect(wrapper.find('[data-testid="work-section-older"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="work-within-day"]').attributes('aria-pressed')).toBe('true');
@@ -684,7 +686,7 @@ describe('the fold-out', () => {
 
   test('a click on the row opens it: activity and facts; a second click closes it', async () => {
     const wrapper = await mountPage();
-    const row = rowsOf(wrapper, 'candidates')[0];
+    const row = rowsOf(wrapper, 'ask')[0];
     await expand(row);
     const detail = row.find('[data-testid="work-detail"]');
     expect(detail.text()).toContain('commit or checkout');
@@ -696,7 +698,7 @@ describe('the fold-out', () => {
 
   test('Track on the row and Dismiss in the fold-out call the store', async () => {
     const wrapper = await mountPage();
-    const row = rowsOf(wrapper, 'candidates')[0];
+    const row = rowsOf(wrapper, 'ask')[0];
     await row.find('[data-testid="work-track"]').trigger('click');
     expect(row.find('[data-testid="work-detail"]').exists()).toBe(false);
     await expand(row);
@@ -709,8 +711,27 @@ describe('the fold-out', () => {
     ]);
   });
 
+  test('Track? comes first and asks; Ignore moves the branch to the candidates', async () => {
+    const wrapper = await mountPage();
+    expect(sectionOrder(wrapper)[0]).toBe('work-section-ask');
+    const ask = wrapper.find('[data-testid="work-section-ask"]');
+    expect(ask.find('summary').text()).toContain('Track? 1');
+    expect(ask.find('.section-hint').text()).toContain('ignore it to leave it with the');
+    const row = rowsOf(wrapper, 'ask')[0];
+    expect(row.find('[data-testid="work-track"]').exists()).toBe(true);
+    marks = { ...marks, ignored: { [`${ROOT}\nnginx`]: { at: 1 } } };
+    await row.find('[data-testid="work-ignore"]').trigger('click');
+    await flushPromises();
+    expect(markPuts()).toEqual([{ key: `${ROOT}\nnginx`, action: 'ignore' }]);
+    expect(wrapper.find('[data-testid="work-section-ask"]').exists()).toBe(false);
+    expect(branchesOf(wrapper, 'candidates')).toEqual(['nginx']);
+    expect(rowsOf(wrapper, 'candidates')[0].find('[data-testid="work-ignore"]').exists()).toBe(
+      false
+    );
+  });
+
   test('a tracked item has Stop tracking, and no Track', async () => {
-    marks = { tracked: { [`${ROOT}\nnginx`]: { at: 1 } }, dismissed: {} };
+    marks = { tracked: { [`${ROOT}\nnginx`]: { at: 1 } }, dismissed: {}, ignored: {} };
     const wrapper = await mountPage();
     const row = rowsOf(wrapper, 'work').find((r) => r.find('.branch').text() === 'nginx')!;
     expect(row.find('[data-testid="work-track"]').exists()).toBe(false);
@@ -721,9 +742,13 @@ describe('the fold-out', () => {
   });
 
   test('a dismissed item sits in the disclosure and can be shown again', async () => {
-    marks = { tracked: {}, dismissed: { [`${ROOT}\nnginx`]: { fingerprint: 'n|1|0', at: 1 } } };
+    marks = {
+      tracked: {},
+      dismissed: { [`${ROOT}\nnginx`]: { fingerprint: 'n|1|0', at: 1 } },
+      ignored: {},
+    };
     const wrapper = await mountPage();
-    expect(wrapper.find('[data-testid="work-section-candidates"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="work-section-ask"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="work-dismissed"] summary').text()).toBe('1 dismissed');
     await wrapper.find('[data-testid="work-undismiss"]').trigger('click');
     await flushPromises();

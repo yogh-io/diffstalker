@@ -35,6 +35,11 @@ and by time, sorting by column, one click to the PR, a fold-out per row with the
 draft editor, and one write to GitHub: "Update GitHub" (§3.6). The first
 version was read-only by rule; the author asked for that button.
 
+Round 4, 2026-12-11: the Track? section (§5.2). The author found the
+candidates too long to read: most are personal projects with work on
+`main` that never needs tracking. The few branches that may be work now
+sit at the top of the page, and the page asks about each one.
+
 Round 3, 2026-11-29: local stacks. The author prepares stacks offline and
 had no way to see their layers before the PRs exist. A branch below
 another in the stack a worktree has checked out is now a layer, read the
@@ -448,7 +453,7 @@ What a scan does not do twice:
   ended (re-stamped with the asked path). A path that scan already answered
   always starts a new scan, so Refresh still checks every worktree.
 
-### 5.2 The three sections
+### 5.2 The sections
 
 Classification is one pure function, `core/view/workModel.ts`
 (`classifyWork(repos, prs, marks, now)`), run in the browser. The daemon
@@ -499,6 +504,21 @@ comments are from bots still has a time), the newest event by a person on
 its PR (§4.1), and the PR's merge or close. The PR's `updatedAt` does not
 count: bots comment on every push and kept moving it.
 
+**Track?**: the page asks about these first, at the top. A recent
+candidate (not folded away by age) on a feature branch: a worktree on a
+branch that is not its base branch (the same test as a fresh worktree
+above; with no base, a worktree that is not the main one), or a stack layer
+in no worktree. Each row has two answers:
+
+- **Track**: the item moves to Work.
+- **Ignore**: the item moves to Candidates and the page stops asking about
+  that branch. It is not hidden: it shows like work on `main`.
+
+Not asked about: work on the base branch (a personal project committed on
+`main` and not pushed, or not even committed), a detached worktree, and
+the leftovers of a finished PR. These stay plain candidates. Until
+2026-12-11 every candidate sat in one list.
+
 Not shown at all: a branch that is in no worktree, has no PR and no
 draft, and sits in no stack with another item (backups, old experiments). A
 main worktree that is on its base branch, clean and not ahead is not work
@@ -536,10 +556,13 @@ written atomically like `daemon.json`, owned by the daemon:
 interface WorkMarks {
   tracked: Record<string, { at: number }>;
   dismissed: Record<string, { fingerprint: string; at: number }>;
+  ignored: Record<string, { at: number }>;
 }
 ```
 
 - **Track** (candidates): moves the item to Work.
+- **Ignore** (Track? rows): the page no longer asks about the item; it
+  stays a candidate. No fingerprint: a new commit does not ask again.
 - **Dismiss** (any item): hides it while its fingerprint is unchanged. The
   fingerprint is the branch tip, whether there are uncommitted changes, and
   the draft's newest mtime for a local item (the head and whether there are
@@ -547,12 +570,16 @@ interface WorkMarks {
   branch. Something new happening brings it back. Whether, not how many: a
   repo whose changes keep moving (one of the author's has 15,274 untracked
   files) would otherwise come back after every dismiss.
-- **Drop** (tracked items): removes the track mark.
+- **Drop** (tracked items): removes the track mark, and ignores the item
+  too: stopping to track answers the question with no, so a dropped branch
+  goes back to Candidates and is not asked about again.
 
 Keys: `<repo path>\n<branch>`, `<worktree path>` for a detached worktree,
 `pr:<owner>/<name>#<number>` for a PR with no local branch. `PUT
-/work/marks` takes `{ key, action: 'track' | 'dismiss' | 'drop' | 'undismiss',
-fingerprint?, prune? }` and returns the marks; `GET /work/marks` reads them.
+/work/marks` takes `{ key, action: 'track' | 'dismiss' | 'drop' | 'undismiss'
+| 'ignore', fingerprint?, prune? }` and returns the marks; `GET /work/marks`
+reads them. A file written before `ignored` existed reads as no ignore
+marks.
 Marks whose item no longer exists are pruned when the file is next written.
 Only the page knows which items exist, so it sends their keys as `prune`,
 and only after a scan where every repo and the PR query answered.
@@ -586,7 +613,7 @@ it.
 | Draft | `top.md` exists (dimmed while agent text is not edited), placeholders, differs from GitHub |
 | Status | where it stands and whose move it is (below); bold when it is the author's |
 | When | how long ago the last activity was (`3 days 12 hours ago`, two units at most); on hover what it was, who did it, and the date and time; bold in the last day. Re-rendered every 30 s |
-| (buttons) | Track for a candidate, Compare, open the fold-out |
+| (buttons) | Track for a candidate (and Ignore in Track?), Compare, open the fold-out |
 
 Stage (`WorkStage`), first match wins:
 
@@ -685,7 +712,7 @@ is never lit while a filter is on. With a filter on, Done
 moves up to right after Work: looking back over a window, what finished
 reads before the candidates.
 
-Each section (Work, Candidates, Done) folds away with a click on its
+Each section (Track?, Work, Candidates, Done) folds away with a click on its
 heading, which keeps its count. Folding Candidates folds the older
 candidates with it. The browser remembers the folded sections (`prefs.ts`):
 a folded section still shows its count, so it hides no work.
@@ -726,8 +753,9 @@ link is `/compare/<worktree>[?head=<branch>]`. A plain click on the
 compare link stays in the app, as above. Links are drawn in the accent
 colour; buttons that act in place (copy, track, the chevron) are not.
 
-Order: Work, Candidates and the older candidates by newest activity
-(§5.2), Done by close date; with a filter on, Done sits after Work. The page header shows the `gh` line
+Order: Track?, Work, Candidates and the older candidates by newest
+activity (§5.2), Done by close date; with a filter on, Done sits after
+Work. Track? is always first. The page header shows the `gh` line
 (`PRs checked 6 minutes ago as JornC`, or the §4.2 notice), the scan line
 (`Repos scanned 2 minutes ago`, or `scanned 12 of 40 repos` while it runs),
 both with the time on hover and counting up while the page is open, the
@@ -889,7 +917,7 @@ or by "Update GitHub" in diffstalker.
   the title, the lower zone. The one write is "Update GitHub" (§3.6).
 - Background `gh` polling, notifications, a badge in the header.
 - A manual "add item" or "mark done". The page finds work; the author only
-  tracks or dismisses.
+  tracks, ignores or dismisses.
 - The text of reviews and comments, replying, resolving threads. The page
   says that something happened and who did it, and links to the PR.
 - A second GitHub account, GitHub Enterprise hosts, other forges.

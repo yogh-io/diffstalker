@@ -120,6 +120,7 @@ const draftAt = computed(() => {
           v-if="item.tracked"
           class="action"
           data-testid="work-drop"
+          data-tip="Back to the candidates, and the page does not ask about it again"
           @click="emit('mark', 'drop')"
         >
           Stop tracking

@@ -34,7 +34,7 @@ export function isImageDiffMode(value: unknown): value is ImageDiffMode {
 }
 
 /** The Work page's sections a reader can fold away. */
-export const WORK_SECTIONS = ['work', 'candidates', 'done'] as const;
+export const WORK_SECTIONS = ['ask', 'work', 'candidates', 'done'] as const;
 export type WorkSectionName = (typeof WORK_SECTIONS)[number];
 
 /** The Work page's time filters, by key: last day, week, 2 weeks, month. */

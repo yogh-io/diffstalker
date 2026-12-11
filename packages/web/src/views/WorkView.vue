@@ -3,6 +3,9 @@
  * The Work page (`/work`, docs/work-page.md §5): every piece of the
  * author's work across the watched repos, found without bookkeeping.
  *
+ * - Track?: recent candidates on a feature branch, first on the page so
+ *   each gets an answer. Track moves one to Work; Ignore leaves it with
+ *   the candidates and stops the asking.
  * - Work: open PRs (the author's, and those the author is asked to
  *   review), branches with a draft (any zone with text), tracked items.
  * - Candidates: worktrees with changes, branches ahead or unpushed, fresh
@@ -88,16 +91,17 @@ onMounted(() => {
 type BlockName = WorkSectionName | 'older';
 
 const TITLES: Record<WorkSectionName, string> = {
+  ask: 'Track?',
   work: 'Work',
   candidates: 'Candidates',
   done: 'Done',
 };
 
 /** Page order. `older` is the folded rest of Candidates, so it sits right after them. */
-const ORDER: readonly BlockName[] = ['work', 'candidates', 'older', 'done'];
+const ORDER: readonly BlockName[] = ['ask', 'work', 'candidates', 'older', 'done'];
 
 /** Page order with a time filter on: looking back, what finished reads before the candidates. */
-const ORDER_FILTERED: readonly BlockName[] = ['work', 'done', 'candidates', 'older'];
+const ORDER_FILTERED: readonly BlockName[] = ['ask', 'work', 'done', 'candidates', 'older'];
 
 interface Column {
   label: string;
@@ -430,6 +434,9 @@ function mark(item: WorkItem, action: WorkMarkAction): void {
         <h2 class="section-name">
           {{ block.title }} <span class="count">{{ block.items.length }}</span>
         </h2>
+        <span v-if="block.name === 'ask'" class="section-hint">
+          New branches. Track one to keep it in Work, or ignore it to leave it with the candidates.
+        </span>
       </summary>
       <ul class="rows">
         <template v-for="line in block.lines" :key="line.key">
@@ -446,7 +453,14 @@ function mark(item: WorkItem, action: WorkMarkAction): void {
             <span class="group-name">{{ line.name }}</span>
             <span class="group-count">{{ line.count }}</span>
           </li>
-          <WorkRow v-else :item="line.item" :now="clock" @open="openItem" @mark="mark" />
+          <WorkRow
+            v-else
+            :item="line.item"
+            :now="clock"
+            :asking="block.name === 'ask'"
+            @open="openItem"
+            @mark="mark"
+          />
         </template>
       </ul>
     </details>
@@ -475,7 +489,9 @@ function mark(item: WorkItem, action: WorkMarkAction): void {
 <style scoped>
 .work-page {
   /* The one column template every section shares, so columns line up. */
-  --work-cols: 4.5rem minmax(0, 1fr) 3.5rem 4.25rem 4rem 2.75rem 5.25rem 3.75rem 11rem 9.5rem 7rem;
+  /* The last column fits Track, Ignore, compare and the chevron. */
+  --work-cols: 4.5rem minmax(0, 1fr) 3.5rem 4.25rem 4rem 2.75rem 5.25rem 3.75rem 11rem 9.5rem
+    9.75rem;
   max-width: 90rem;
   margin: 0 auto;
   padding: 1rem var(--gutter) 2rem;
@@ -632,6 +648,14 @@ function mark(item: WorkItem, action: WorkMarkAction): void {
   opacity: 0.8;
 }
 
+.section-hint {
+  margin-left: 0.75rem;
+  font-family: var(--font-sans);
+  font-size: var(--fs-small);
+  letter-spacing: normal;
+  text-transform: none;
+}
+
 .rows {
   list-style: none;
   margin: 0;
@@ -696,7 +720,7 @@ function mark(item: WorkItem, action: WorkMarkAction): void {
 /* Narrow: the columns that need room go; branch, PR and when stay. */
 @media (max-width: 60rem) {
   .work-page {
-    --work-cols: 4.5rem minmax(0, 1fr) 4.25rem 4rem 2.75rem 9.5rem 7rem;
+    --work-cols: 4.5rem minmax(0, 1fr) 4.25rem 4rem 2.75rem 9.5rem 9.75rem;
   }
 
   .col-heads > :nth-child(3),

@@ -112,7 +112,7 @@ export const useWorkStore = defineStore('work', () => {
   const rootsComplete = shallowRef(false);
   const prs = shallowRef<PrSnapshot | null>(null);
   const prsLoading = shallowRef(false);
-  const marks = shallowRef<WorkMarks>({ tracked: {}, dismissed: {} });
+  const marks = shallowRef<WorkMarks>({ tracked: {}, dismissed: {}, ignored: {} });
   /** One line for a request the page itself could not make. */
   const error = shallowRef<string | null>(null);
   /** The clock classifyWork judges the 7-day window by; moves whenever a scan or check starts. */
@@ -280,7 +280,7 @@ export const useWorkStore = defineStore('work', () => {
     await Promise.all([refreshPrs(), runScan()]);
   }
 
-  /** Track, dismiss, drop or undismiss one item; prunes stale marks in the same write. */
+  /** Track, dismiss, drop, undismiss or ignore one item; prunes stale marks in the same write. */
   async function mark(key: string, action: WorkMarkAction, fingerprint?: string): Promise<void> {
     const stale = classification.value.staleMarks.filter((staleKey) => staleKey !== key);
     const markRequest: WorkMarkRequest = { key, action };

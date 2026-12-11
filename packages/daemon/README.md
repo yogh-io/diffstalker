@@ -264,7 +264,7 @@ with a 400 so they can never be parsed as git flags.
 | GET    | `/browse?path=`            | One directory level of the daemon's filesystem, for picking a watch directory: `{path, parent, home, entries: [{name, path, isRepo}]}`. Directory names only — no files, no dot directories. No `path` starts at the daemon's home; 400 for a relative path, 404 for one it cannot read |
 | POST   | `/work/repo`               | `{"path": "/abs/path"}` → one repo's facts for the Work page: `{path, root, name, worktrees, branches, branchesCapped, identities, drafts, stacks}` (`WorkRepoFacts`). A read, but POST: it runs a full git scan, and only a non-GET request gets the CSRF check, so a GET would let any website start scans and time them. The path must be absolute (400) and be a discovered or open repo (404 otherwise); 404 when it is not a git repository, 500 when the scan fails. One scan per path runs at a time; a request while it runs joins it |
 | GET    | `/work/prs`                | The cached PR list: `{status, message, checkedAt, viewer, prs, capped}` (`PrSnapshot`). Never runs `gh`; `status` is `never` until the first refresh |
-| GET    | `/work/marks`              | The Work page's marks: `{tracked, dismissed}` |
+| GET    | `/work/marks`              | The Work page's marks: `{tracked, dismissed, ignored}` |
 
 ### Mutations (all respond `{state, result?}`)
 
@@ -273,7 +273,7 @@ with a 400 so they can never be parsed as git flags.
 | PUT    | `/settings`                | Replace the settings: `{"watchRoots": ["/abs/dir", "~/projects"]}` → `{watchRoots, persisted}`. Whole document, not a patch. Each path is expanded, made absolute and checked to be an existing directory; a refusal is a 400 naming the path, and nothing is saved |
 | POST   | `/discovered/rescan`       | Re-walk every watch directory now and return the new `{roots}` (filesystem only, no git processes) |
 | POST   | `/work/prs/refresh`        | Run the `gh` query now and return the new `PrSnapshot`. The body is ignored. A refresh while one runs joins it. A `gh` failure is a 200 with its `status`; the last good list and its `checkedAt` stay |
-| PUT    | `/work/marks`              | `{"key": "...", "action": "track" \| "dismiss" \| "drop" \| "undismiss", "fingerprint"?: "...", "prune"?: ["..."]}` → `{tracked, dismissed}`. `dismiss` needs a `fingerprint`; `prune` keys are dropped from both kinds first. 400 for a bad request or more than 2000 marks of a kind, 500 when the file cannot be written |
+| PUT    | `/work/marks`              | `{"key": "...", "action": "track" \| "dismiss" \| "drop" \| "undismiss" \| "ignore", "fingerprint"?: "...", "prune"?: ["..."]}` → `{tracked, dismissed, ignored}`. `dismiss` needs a `fingerprint`; `drop` also ignores; `prune` keys are dropped from every kind first. 400 for a bad request or more than 2000 marks of a kind, 500 when the file cannot be written |
 | PUT    | `/repos/:id/draft`         | `{"branch": "...", "top": "...", "version": "..."}` → `PrDraft`. Saves `top.md` when `version` still matches (409 `Draft changed elsewhere` otherwise). An empty `top` deletes `top.md` and `adopted`, and the branch's directory when nothing else is in it. 413 over 256 KB; 422 when any draft file cannot be read, and then nothing is written |
 | POST   | `/repos/:id/draft/adopt`   | `{"branch": "...", "version": "..."}` → `PrDraft`. "Start from this": copies `top.suggested.md` into `top.md` and writes its sha256 to `adopted`. 409 when the version moved, `top.md` is not empty, or there is no suggestion; 422 when any draft file cannot be read, and then nothing is written |
 | POST   | `/repos/:id/pr/check`      | `{"branch": "..."}` → `{pr, status, message, checkedAt, viewer}`. Reads that branch's PR fresh from GitHub (one `gh` call) and puts it in the cached list. 404 when the list has no PR for the branch; 502/503 when `gh` fails |
@@ -599,7 +599,7 @@ everything from git keeps working.
 `POST /work/repo` is POST too: it runs a full git scan, and the CSRF guard
 covers only non-GET requests.
 
-The Work page's marks (track, dismiss) are kept at
+The Work page's marks (track, dismiss, ignore) are kept at
 `$XDG_STATE_HOME/diffstalker/work.json`, written atomically like
 `daemon.json`. Every daemon of the user shares the file (the dev daemon of
 `bun run serve` too), so `GET /work/marks` reads it and `PUT` applies its

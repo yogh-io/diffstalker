@@ -53,7 +53,7 @@ function snapshot(over: Partial<PrSnapshot> = {}): PrSnapshot {
   };
 }
 
-const EMPTY_MARKS: WorkMarks = { tracked: {}, dismissed: {} };
+const EMPTY_MARKS: WorkMarks = { tracked: {}, dismissed: {}, ignored: {} };
 
 let fake: FakeFetch;
 let discovered: string[];
@@ -269,7 +269,7 @@ describe('GitHub', () => {
 
 describe('marks', () => {
   const staleKey = '/w/removed\nx';
-  const withStale: WorkMarks = { tracked: { [staleKey]: { at: 1 } }, dismissed: {} };
+  const withStale: WorkMarks = { tracked: { [staleKey]: { at: 1 } }, dismissed: {}, ignored: {} };
 
   function putBodies(): unknown[] {
     return fake.calls

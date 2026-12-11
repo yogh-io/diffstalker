@@ -509,7 +509,7 @@ describe('marks', () => {
       expect(res.status).toBe(500);
       expect(((await res.json()) as { error: string }).error).toStartWith('Could not save marks:');
       const marks = await fetch('http://localhost/work/marks', { unix: socket } as RequestInit);
-      expect(await marks.json()).toEqual({ tracked: {}, dismissed: {} });
+      expect(await marks.json()).toEqual({ tracked: {}, dismissed: {}, ignored: {} });
     } finally {
       await broken.close();
       fs.rmSync(socket, { force: true });
